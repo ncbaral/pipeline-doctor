@@ -1,8 +1,11 @@
 import { config as loadDotenv } from "dotenv";
 import { ConfigError, loadGitHubConfig } from "./config.js";
-import { createApp } from "./github/app.js";
+import { createApp, installationOctokit } from "./github/app.js";
+import { loadRun } from "./github/runs.js";
 
 loadDotenv({ quiet: true });
+
+class UsageError extends Error {}
 
 async function whoami(): Promise<void> {
   const config = loadGitHubConfig();
@@ -24,7 +27,28 @@ async function whoami(): Promise<void> {
   }
 }
 
-const commands: Record<string, () => Promise<void>> = { whoami };
+async function run(): Promise<void> {
+  const [target, runIdArg, attemptArg] = process.argv.slice(3);
+  const [owner, repo] = (target ?? "").split("/");
+  const runId = Number(runIdArg);
+  if (!owner || !repo || !Number.isInteger(runId)) {
+    throw new UsageError("Usage: pd run <owner/repo> <runId> [attempt]");
+  }
+  const attempt = attemptArg === undefined ? undefined : Number(attemptArg);
+  const octokit = await installationOctokit();
+  const bundle = await loadRun(octokit, owner, repo, runId, attempt);
+
+  console.log(`Run ${bundle.runId} attempt ${bundle.attempt}: ${bundle.workflowName} on ${bundle.headBranch} @ ${bundle.headSha.slice(0, 7)}`);
+  console.log(`Failed jobs: ${bundle.failedJobs.length}`);
+  for (const job of bundle.failedJobs) {
+    console.log(`\n== ${job.name} (job ${job.id})`);
+    console.log(`Failed steps: ${job.failedSteps.join(", ") || "(none)"}`);
+    console.log(`Log: ${job.log.length} chars, ${job.log.split("\n").length} lines. Last 15 lines:`);
+    console.log(job.log.trimEnd().split("\n").slice(-15).join("\n"));
+  }
+}
+
+const commands: Record<string, () => Promise<void>> = { whoami, run };
 
 async function main(): Promise<void> {
   const name = process.argv[2] ?? "";
@@ -37,6 +61,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  console.error(error instanceof ConfigError ? error.message : error);
+  console.error(error instanceof ConfigError || error instanceof UsageError ? error.message : error);
   process.exit(1);
 });

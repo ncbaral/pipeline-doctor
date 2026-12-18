@@ -12,3 +12,5 @@ export function createApp(config: GitHubConfig = loadGitHubConfig()): App {
 export async function installationOctokit(config: GitHubConfig = loadGitHubConfig()) {
   return createApp(config).getInstallationOctokit(config.GITHUB_INSTALLATION_ID);
 }
+
+export type GitHubClient = Awaited<ReturnType<typeof installationOctokit>>;
