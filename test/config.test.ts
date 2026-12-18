@@ -1,23 +1,42 @@
 import { describe, expect, it } from "vitest";
-import { ConfigError, loadConfig } from "../src/config.js";
+import { ConfigError, loadGitHubConfig, loadModelConfig } from "../src/config.js";
 
-const valid = { ANTHROPIC_API_KEY: "test-key", PD_TARGET_REPO: "owner/pipeline-doctor-sample" };
-
-describe("loadConfig", () => {
+describe("loadModelConfig", () => {
   it("applies defaults", () => {
-    const config = loadConfig(valid);
+    const config = loadModelConfig({ ANTHROPIC_API_KEY: "test-key" });
     expect(config.PD_MODEL).toBe("anthropic/claude-opus-5-5");
     expect(config.PD_EFFORT).toBe("medium");
     expect(config.PD_MAX_COST_USD).toBe(1);
   });
 
   it("names a missing variable clearly", () => {
-    expect(() => loadConfig({ PD_TARGET_REPO: valid.PD_TARGET_REPO })).toThrow(
-      "ANTHROPIC_API_KEY is missing",
-    );
+    expect(() => loadModelConfig({})).toThrow("ANTHROPIC_API_KEY is missing");
   });
 
   it("rejects invalid values", () => {
-    expect(() => loadConfig({ ...valid, PD_EFFORT: "extreme", PD_MAX_COST_USD: "-1" })).toThrow(ConfigError);
+    expect(() => loadModelConfig({ ANTHROPIC_API_KEY: "k", PD_EFFORT: "extreme" })).toThrow(ConfigError);
+  });
+});
+
+describe("loadGitHubConfig", () => {
+  const valid = {
+    GITHUB_APP_ID: "123",
+    GITHUB_APP_PRIVATE_KEY_PATH: "./secrets/app.pem",
+    GITHUB_INSTALLATION_ID: "456",
+    PD_TARGET_REPO: "owner/pipeline-doctor-sample",
+  };
+
+  it("parses ids as numbers and needs no model settings", () => {
+    const config = loadGitHubConfig(valid);
+    expect(config.GITHUB_APP_ID).toBe(123);
+    expect(config.GITHUB_INSTALLATION_ID).toBe(456);
+  });
+
+  it("lists every missing variable", () => {
+    expect(() => loadGitHubConfig({})).toThrow(/GITHUB_APP_ID is missing[\s\S]*GITHUB_INSTALLATION_ID is missing/);
+  });
+
+  it("rejects a non-numeric app id", () => {
+    expect(() => loadGitHubConfig({ ...valid, GITHUB_APP_ID: "abc" })).toThrow("GITHUB_APP_ID:");
   });
 });
