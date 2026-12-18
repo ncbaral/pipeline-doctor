@@ -1,0 +1,11 @@
+[
+  { "case": "case-01", "branch": "case-01", "head_sha": "d365ba5", "run_id": 50300103410, "run_attempt": 1, "failed_step": "npm test" },
+  { "case": "case-02", "branch": "case-02", "head_sha": "2434ca6", "run_id": 50300108862, "run_attempt": 1, "failed_step": "npm test" },
+  { "case": "case-03", "branch": "case-03", "head_sha": "033ea86", "run_id": 50300112818, "run_attempt": 1, "failed_step": "npm run typecheck" },
+  { "case": "case-04", "branch": "case-04", "head_sha": "8bb4b81", "run_id": 50300117652, "run_attempt": 1, "failed_step": "npm run typecheck" },
+  { "case": "case-05", "branch": "case-05", "head_sha": "efc6226", "run_id": 50300121238, "run_attempt": 1, "failed_step": "npm run lint" },
+  { "case": "case-06", "branch": "case-06", "head_sha": "c628627", "run_id": 50300126441, "run_attempt": 1, "failed_step": "npm test" },
+  { "case": "case-07", "branch": "case-07", "head_sha": "a22d84d", "run_id": 50304043836, "run_attempt": 1, "failed_step": "npm ci" },
+  { "case": "case-08", "branch": "case-08", "head_sha": "239fdbd", "run_id": 50304049243, "run_attempt": 1, "failed_step": "npm test" },
+  { "case": "case-09", "branch": "case-09", "head_sha": "6135e20", "run_id": 50304099154, "run_attempt": 1, "failed_step": "Smoke test external API" }
+]
