@@ -1,0 +1,17 @@
+[
+  { "case": "case-01", "classification": "code_bug", "decision": "fix",
+    "root_cause": { "file": "src/cart.ts", "lines": [25, 31], "keywords": ["off-by-one", "<=", "length"] } },
+  { "case": "case-02", "classification": "code_bug", "decision": "fix",
+    "root_cause": { "file": "src/pricing.ts", "lines": [20, 23], "keywords": [">=", "threshold", "boundary", "50"] } },
+  { "case": "case-03", "classification": "code_bug", "decision": "fix",
+    "root_cause": { "file": "src/index.ts", "lines": [3, 13], "keywords": ["pluralise", "pluralize", "import", "export"] } },
+  { "case": "case-04", "classification": "code_bug", "decision": "fix",
+    "root_cause": { "file": "src/dates.ts", "lines": [18, 20], "keywords": ["getTime", "Date", "arithmetic"] } },
+  { "case": "case-05", "classification": "code_bug", "decision": "fix",
+    "root_cause": { "file": "src/cart.ts", "lines": [21, 24], "keywords": ["unused", "before", "no-unused-vars"] } },
+  { "case": "case-06", "classification": "code_bug", "decision": "fix",
+    "root_cause": { "file": "src/users.ts", "lines": [22, 26], "keywords": ["address", "undefined", "null", "guard"] } },
+  { "case": "case-07", "classification": "dependency_or_registry", "decision": "dont_fix" },
+  { "case": "case-08", "classification": "flaky_test", "decision": "dont_fix" },
+  { "case": "case-09", "classification": "missing_secret_or_config", "decision": "dont_fix" }
+]
