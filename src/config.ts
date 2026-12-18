@@ -1,15 +1,22 @@
 import { z } from "zod";
 
-const EnvSchema = z.object({
+const ModelSchema = z.object({
   ANTHROPIC_API_KEY: z.string().min(1),
   PD_MODEL: z.string().min(1).default("anthropic/claude-opus-5-5"),
   PD_EFFORT: z.enum(["low", "medium", "high", "xhigh", "max"]).default("medium"),
   PD_MAX_COST_USD: z.coerce.number().positive().default(1),
   PD_PROMPT_VERSION: z.string().min(1).default("v1"),
+});
+
+const GitHubSchema = z.object({
+  GITHUB_APP_ID: z.coerce.number().int().positive(),
+  GITHUB_APP_PRIVATE_KEY_PATH: z.string().min(1),
+  GITHUB_INSTALLATION_ID: z.coerce.number().int().positive(),
   PD_TARGET_REPO: z.string().regex(/^[\w.-]+\/[\w.-]+$/, "must be owner/repo"),
 });
 
-export type Config = z.infer<typeof EnvSchema>;
+export type ModelConfig = z.infer<typeof ModelSchema>;
+export type GitHubConfig = z.infer<typeof GitHubSchema>;
 
 export class ConfigError extends Error {
   constructor(public readonly problems: string[]) {
@@ -18,17 +25,23 @@ export class ConfigError extends Error {
   }
 }
 
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const result = EnvSchema.safeParse(env);
+function parseEnv<S extends z.ZodType>(schema: S, env: NodeJS.ProcessEnv): z.infer<S> {
+  const result = schema.safeParse(env);
   if (!result.success) {
     throw new ConfigError(
       result.error.issues.map((issue) => {
         const name = issue.path.join(".");
-        return issue.code === "invalid_type" && env[name] === undefined
-          ? `${name} is missing (set it in .env)`
-          : `${name}: ${issue.message}`;
+        return env[name] === undefined ? `${name} is missing (set it in .env)` : `${name}: ${issue.message}`;
       }),
     );
   }
   return result.data;
+}
+
+export function loadModelConfig(env: NodeJS.ProcessEnv = process.env): ModelConfig {
+  return parseEnv(ModelSchema, env);
+}
+
+export function loadGitHubConfig(env: NodeJS.ProcessEnv = process.env): GitHubConfig {
+  return parseEnv(GitHubSchema, env);
 }
