@@ -155,3 +155,7 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# Pipeline Doctor: never commit keys or secrets
+secrets/
+*.pem
