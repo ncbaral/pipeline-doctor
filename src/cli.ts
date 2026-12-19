@@ -1,8 +1,10 @@
 import { config as loadDotenv } from "dotenv";
-import { ConfigError, loadGitHubConfig } from "./config.js";
+import { ConfigError, loadDatabaseConfig, loadGitHubConfig } from "./config.js";
 import { createApp, installationOctokit } from "./github/app.js";
 import { buildPrompt, prepareLog } from "./agent/prompt.js";
 import { loadRun } from "./github/runs.js";
+import { migrate } from "./db/migrate.js";
+import { connect, createRepo } from "./db/repo.js";
 
 loadDotenv({ quiet: true });
 
@@ -58,7 +60,37 @@ async function load(): Promise<void> {
   console.error(`\n[${prompt.length} chars, about ${Math.ceil(prompt.length / 4)} tokens]`);
 }
 
-const commands: Record<string, () => Promise<void>> = { whoami, run, load };
+async function withDb<T>(fn: (sql: ReturnType<typeof connect>) => Promise<T>): Promise<T> {
+  const sql = connect(loadDatabaseConfig().DATABASE_URL);
+  try {
+    return await fn(sql);
+  } finally {
+    await sql.close();
+  }
+}
+
+async function migrateCommand(): Promise<void> {
+  const applied = await withDb((sql) => migrate(sql));
+  console.log(applied.length ? `Applied: ${applied.join(", ")}` : "Database is up to date.");
+}
+
+async function investigate(): Promise<void> {
+  const { owner, repo, runId, attempt } = runArgs("investigate");
+  const bundle = await loadRun(await installationOctokit(), owner, repo, runId, attempt);
+  const inv = await withDb((sql) =>
+    createRepo(sql).createInvestigation({
+      repo: `${owner}/${repo}`,
+      runId,
+      attempt: bundle.attempt,
+      headSha: bundle.headSha,
+      source: "manual",
+    }),
+  );
+  console.log(inv.created ? `created: ${inv.id}` : `exists: ${inv.id} (${inv.status})`);
+  // TODO(step 3.5): run the investigate workflow for a new investigation.
+}
+
+const commands: Record<string, () => Promise<void>> = { whoami, run, load, migrate: migrateCommand, investigate };
 
 async function main(): Promise<void> {
   const name = process.argv[2] ?? "";

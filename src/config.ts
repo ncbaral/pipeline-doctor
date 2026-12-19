@@ -15,8 +15,13 @@ const GitHubSchema = z.object({
   PD_TARGET_REPO: z.string().regex(/^[\w.-]+\/[\w.-]+$/, "must be owner/repo"),
 });
 
+const DatabaseSchema = z.object({
+  DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, "must be a postgres:// connection string"),
+});
+
 export type ModelConfig = z.infer<typeof ModelSchema>;
 export type GitHubConfig = z.infer<typeof GitHubSchema>;
+export type DatabaseConfig = z.infer<typeof DatabaseSchema>;
 
 export class ConfigError extends Error {
   constructor(public readonly problems: string[]) {
@@ -44,4 +49,8 @@ export function loadModelConfig(env: NodeJS.ProcessEnv = process.env): ModelConf
 
 export function loadGitHubConfig(env: NodeJS.ProcessEnv = process.env): GitHubConfig {
   return parseEnv(GitHubSchema, env);
+}
+
+export function loadDatabaseConfig(env: NodeJS.ProcessEnv = process.env): DatabaseConfig {
+  return parseEnv(DatabaseSchema, env);
 }

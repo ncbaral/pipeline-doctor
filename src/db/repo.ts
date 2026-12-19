@@ -1,0 +1,148 @@
+import pg from "pg";
+import type { RepairContract } from "../agent/contract.js";
+
+/** The small part of a Postgres client the repo needs. pg's Pool and PGlite both fit it. */
+export interface Sql {
+  query<T = Record<string, unknown>>(text: string, params?: unknown[]): Promise<{ rows: T[] }>;
+  /** Runs one or more statements with no parameters (used for migrations). */
+  exec(text: string): Promise<unknown>;
+}
+
+export const MAX_FIX_ATTEMPTS = 2;
+
+export type Source = "webhook" | "reconcile" | "manual" | "eval";
+export type FinalStatus = "dont_fix" | "diagnosed" | "pr_opened" | "fix_not_validated" | "failed" | "cost_capped";
+
+export interface Investigation {
+  id: string;
+  repo: string;
+  run_id: string;
+  run_attempt: number;
+  head_sha: string;
+  source: Source;
+  status: string;
+  classification: string | null;
+  decision: string | null;
+  confidence: string | null;
+  fix_attempts: number;
+  cost_usd: string;
+  model: string | null;
+  prompt_version: string | null;
+}
+
+export interface NewInvestigation {
+  repo: string;
+  runId: number;
+  attempt: number;
+  headSha: string;
+  source: Source;
+}
+
+export interface AttemptResult {
+  contract: RepairContract;
+  costUsd: number;
+  inputTokens: number;
+  outputTokens: number;
+  model: string;
+  promptVersion: string;
+}
+
+export class AttemptLimitError extends Error {
+  constructor(investigationId: string) {
+    super(`Investigation ${investigationId} has used all ${MAX_FIX_ATTEMPTS} fix attempts`);
+    this.name = "AttemptLimitError";
+  }
+}
+
+export function createRepo(sql: Sql) {
+  async function getInvestigation(id: string): Promise<Investigation | null> {
+    const { rows } = await sql.query<Investigation>("SELECT * FROM investigations WHERE id = $1", [id]);
+    return rows[0] ?? null;
+  }
+
+  return {
+    getInvestigation,
+
+    /** Inserts the investigation, or returns the existing one for the same run attempt. */
+    async createInvestigation(inv: NewInvestigation): Promise<{ id: string; status: string; created: boolean }> {
+      const inserted = await sql.query<{ id: string; status: string }>(
+        `INSERT INTO investigations (repo, run_id, run_attempt, head_sha, source)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (repo, run_id, run_attempt) DO NOTHING
+         RETURNING id, status`,
+        [inv.repo, inv.runId, inv.attempt, inv.headSha, inv.source],
+      );
+      const row = inserted.rows[0];
+      if (row) return { ...row, created: true };
+
+      const existing = await sql.query<{ id: string; status: string }>(
+        "SELECT id, status FROM investigations WHERE repo = $1 AND run_id = $2 AND run_attempt = $3",
+        [inv.repo, inv.runId, inv.attempt],
+      );
+      const found = existing.rows[0];
+      if (!found) throw new Error(`Investigation for ${inv.repo} run ${inv.runId} vanished during dedupe`);
+      return { ...found, created: false };
+    },
+
+    /** Takes the next fix attempt in one statement, so the limit holds across restarts. */
+    async startFixAttempt(id: string): Promise<number> {
+      const { rows } = await sql.query<{ fix_attempts: number }>(
+        `UPDATE investigations SET fix_attempts = fix_attempts + 1, status = 'running', updated_at = now()
+         WHERE id = $1 AND fix_attempts < $2
+         RETURNING fix_attempts`,
+        [id, MAX_FIX_ATTEMPTS],
+      );
+      const row = rows[0];
+      if (!row) throw new AttemptLimitError(id);
+      return row.fix_attempts;
+    },
+
+    /** Records the agent's contract and cost for attempt n. */
+    async saveContract(id: string, n: number, result: AttemptResult): Promise<void> {
+      const { contract } = result;
+      await sql.query(
+        `INSERT INTO attempts (investigation_id, n, contract, cost_usd, input_tokens, output_tokens)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [id, n, JSON.stringify(contract), result.costUsd, result.inputTokens, result.outputTokens],
+      );
+      await sql.query(
+        `UPDATE investigations
+         SET classification = $2, decision = $3, confidence = $4, cost_usd = cost_usd + $5,
+             model = $6, prompt_version = $7, updated_at = now()
+         WHERE id = $1`,
+        [id, contract.classification, contract.decision, contract.confidence, result.costUsd, result.model, result.promptVersion],
+      );
+    },
+
+    /** Records why attempt n failed and marks the investigation failed. */
+    async failAttempt(id: string, n: number, error: string): Promise<{ investigationId: string; status: "failed" }> {
+      await sql.query(
+        `INSERT INTO attempts (investigation_id, n, error) VALUES ($1, $2, $3)
+         ON CONFLICT (investigation_id, n) DO UPDATE SET error = EXCLUDED.error`,
+        [id, n, error],
+      );
+      await sql.query("UPDATE investigations SET status = 'failed', updated_at = now() WHERE id = $1", [id]);
+      return { investigationId: id, status: "failed" };
+    },
+
+    async finish<S extends FinalStatus>(id: string, status: S): Promise<{ investigationId: string; status: S }> {
+      await sql.query("UPDATE investigations SET status = $2, updated_at = now() WHERE id = $1", [id, status]);
+      return { investigationId: id, status };
+    },
+  };
+}
+
+export type Repo = ReturnType<typeof createRepo>;
+
+/** Connects to Postgres (Neon) with pg. Call close() when done. */
+export function connect(databaseUrl: string): Sql & { close(): Promise<void> } {
+  const pool = new pg.Pool({ connectionString: databaseUrl });
+  return {
+    query: async <T>(text: string, params?: unknown[]) => {
+      const result = await pool.query(text, params);
+      return { rows: result.rows as T[] };
+    },
+    exec: (text: string) => pool.query(text),
+    close: () => pool.end(),
+  };
+}
