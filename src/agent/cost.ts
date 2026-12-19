@@ -37,6 +37,13 @@ export function stepCostUsd(price: Price, usage: StepUsage): number {
   return dollars / 1_000_000;
 }
 
+export class CostCapError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CostCapError";
+  }
+}
+
 /** Adds up cost per step and aborts the run once the cap is reached. */
 export class CostMeter {
   private readonly price: Price;
@@ -63,7 +70,7 @@ export class CostMeter {
     if (this.totalUsd >= this.capUsd && !this.controller.signal.aborted) {
       const cap = this.capUsd.toFixed(2);
       const spent = this.totalUsd.toFixed(4);
-      this.controller.abort(new Error(`Cost cap of USD ${cap} reached (USD ${spent})`));
+      this.controller.abort(new CostCapError(`Cost cap of USD ${cap} reached (USD ${spent})`));
     }
   }
 }

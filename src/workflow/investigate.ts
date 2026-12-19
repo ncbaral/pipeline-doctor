@@ -1,0 +1,99 @@
+import { createStep, createWorkflow } from "@mastra/core/workflows";
+import { z } from "zod";
+import { contractViolation } from "../agent/contract.js";
+import type { Doctor } from "../agent/doctor.js";
+import { buildPrompt, prepareLog } from "../agent/prompt.js";
+import type { ModelConfig } from "../config.js";
+import type { Repo } from "../db/repo.js";
+import type { GitHubClient } from "../github/app.js";
+import { loadRun } from "../github/runs.js";
+
+export interface InvestigateDeps {
+  repo: Repo;
+  octokit: GitHubClient;
+  doctor: Doctor;
+  config: Pick<ModelConfig, "PD_PHASE" | "PD_PROMPT_VERSION">;
+}
+
+export const InvestigateInput = z.object({
+  investigationId: z.string(),
+  owner: z.string(),
+  repo: z.string(),
+  runId: z.number().int(),
+  attempt: z.number().int().positive(),
+});
+
+const Prepared = InvestigateInput.extend({ sha: z.string(), prompt: z.string() });
+
+export const InvestigateOutput = z.object({
+  investigationId: z.string(),
+  status: z.string(),
+  costUsd: z.number(),
+  reason: z.string().optional(),
+});
+
+/** load → trim/redact → diagnose → check → save. All durable state lives in our own tables. */
+export function createInvestigateWorkflow(deps: InvestigateDeps) {
+  const allowPatch = deps.config.PD_PHASE !== "diagnose-only";
+
+  const prepare = createStep({
+    id: "prepare",
+    inputSchema: InvestigateInput,
+    outputSchema: Prepared,
+    execute: async ({ inputData }) => {
+      const run = await loadRun(deps.octokit, inputData.owner, inputData.repo, inputData.runId, inputData.attempt);
+      const prompt = buildPrompt(run, prepareLog(run), { allowPatch });
+      return { ...inputData, sha: run.headSha, prompt };
+    },
+  });
+
+  const diagnose = createStep({
+    id: "diagnose",
+    inputSchema: Prepared,
+    outputSchema: InvestigateOutput,
+    execute: async ({ inputData: i }) => {
+      const { repo, doctor } = deps;
+      const n = await repo.startFixAttempt(i.investigationId);
+      const out = await doctor.diagnose({ owner: i.owner, repo: i.repo, sha: i.sha, octokit: deps.octokit }, i.prompt);
+
+      if (!out.ok) {
+        const failed = await repo.failAttempt(i.investigationId, n, out.error, {
+          costUsd: out.costUsd,
+          ...out.usage,
+          costCapped: out.costCapped,
+        });
+        return { ...failed, costUsd: out.costUsd, reason: out.error };
+      }
+
+      await repo.saveContract(i.investigationId, n, {
+        contract: out.contract,
+        costUsd: out.costUsd,
+        ...out.usage,
+        model: out.model,
+        promptVersion: deps.config.PD_PROMPT_VERSION,
+      });
+      const violation = contractViolation(out.contract, { allowPatch });
+      if (violation) {
+        const failed = await repo.failAttempt(i.investigationId, n, violation);
+        return { ...failed, costUsd: out.costUsd, reason: violation };
+      }
+      if (out.contract.decision === "dont_fix") {
+        return { ...(await repo.finish(i.investigationId, "dont_fix")), costUsd: out.costUsd };
+      }
+      if (!allowPatch) {
+        return { ...(await repo.finish(i.investigationId, "diagnosed")), costUsd: out.costUsd };
+      }
+      // TODO(step 5.2-5.3): checkDiff → apply → pushRepairBranch → status awaiting_ci
+      throw new Error("Repair phase is not built yet (Phase 5). Set PD_PHASE=diagnose-only.");
+    },
+  });
+
+  return createWorkflow({
+    id: "investigate",
+    inputSchema: InvestigateInput,
+    outputSchema: InvestigateOutput,
+  })
+    .then(prepare)
+    .then(diagnose)
+    .commit();
+}

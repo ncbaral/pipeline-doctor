@@ -1,10 +1,12 @@
 import { config as loadDotenv } from "dotenv";
-import { ConfigError, loadDatabaseConfig, loadGitHubConfig } from "./config.js";
+import { ConfigError, loadDatabaseConfig, loadGitHubConfig, loadModelConfig } from "./config.js";
 import { createApp, installationOctokit } from "./github/app.js";
 import { buildPrompt, prepareLog } from "./agent/prompt.js";
 import { loadRun } from "./github/runs.js";
 import { migrate } from "./db/migrate.js";
 import { connect, createRepo } from "./db/repo.js";
+import { createDoctor } from "./agent/doctor.js";
+import { createInvestigateWorkflow } from "./workflow/investigate.js";
 
 loadDotenv({ quiet: true });
 
@@ -64,6 +66,11 @@ async function withDb<T>(fn: (sql: ReturnType<typeof connect>) => Promise<T>): P
   const sql = connect(loadDatabaseConfig().DATABASE_URL);
   try {
     return await fn(sql);
+  } catch (error) {
+    if ((error as { code?: string }).code === "42P01") {
+      throw new UsageError("Database tables are missing. Run `npm run pd migrate` first.");
+    }
+    throw error;
   } finally {
     await sql.close();
   }
@@ -76,18 +83,48 @@ async function migrateCommand(): Promise<void> {
 
 async function investigate(): Promise<void> {
   const { owner, repo, runId, attempt } = runArgs("investigate");
-  const bundle = await loadRun(await installationOctokit(), owner, repo, runId, attempt);
-  const inv = await withDb((sql) =>
-    createRepo(sql).createInvestigation({
+  const modelConfig = loadModelConfig();
+  if (modelConfig.PD_PHASE !== "diagnose-only") {
+    throw new UsageError("Only PD_PHASE=diagnose-only is built so far (repairs come in Phase 5).");
+  }
+  const octokit = await installationOctokit();
+  const bundle = await loadRun(octokit, owner, repo, runId, attempt);
+
+  await withDb(async (sql) => {
+    const db = createRepo(sql);
+    const inv = await db.createInvestigation({
       repo: `${owner}/${repo}`,
       runId,
       attempt: bundle.attempt,
       headSha: bundle.headSha,
       source: "manual",
-    }),
-  );
-  console.log(inv.created ? `created: ${inv.id}` : `exists: ${inv.id} (${inv.status})`);
-  // TODO(step 3.5): run the investigate workflow for a new investigation.
+    });
+    if (inv.status !== "queued") {
+      console.log(`exists: ${inv.id} (${inv.status})`);
+      return;
+    }
+    console.error(`${inv.created ? "created" : "resuming queued"}: ${inv.id}, diagnosing with ${modelConfig.PD_MODEL}...`);
+
+    const workflow = createInvestigateWorkflow({ repo: db, octokit, doctor: createDoctor(modelConfig), config: modelConfig });
+    const run = await workflow.createRun();
+    const result = await run.start({
+      inputData: { investigationId: inv.id, owner, repo, runId, attempt: bundle.attempt },
+    });
+    if (result.status !== "success") {
+      throw new Error(`Workflow ${result.status}: ${"error" in result ? String(result.error) : ""}`);
+    }
+
+    const { status, costUsd, reason } = result.result;
+    const saved = await db.getInvestigation(inv.id);
+    console.log(`${status}: ${saved?.classification ?? "-"} / ${saved?.decision ?? "-"} / ${saved?.confidence ?? "-"}`);
+    if (reason) console.log(`reason: ${reason}`);
+    console.log(`cost: USD ${costUsd.toFixed(4)}`);
+    const { rows } = await sql.query<{ contract: unknown }>(
+      "SELECT contract FROM attempts WHERE investigation_id = $1 ORDER BY n DESC LIMIT 1",
+      [inv.id],
+    );
+    if (rows[0]?.contract) console.log(JSON.stringify(rows[0].contract, null, 2));
+  });
 }
 
 const commands: Record<string, () => Promise<void>> = { whoami, run, load, migrate: migrateCommand, investigate };

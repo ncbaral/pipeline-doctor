@@ -6,6 +6,7 @@ const ModelSchema = z.object({
   PD_EFFORT: z.enum(["low", "medium", "high", "xhigh", "max"]).default("medium"),
   PD_MAX_COST_USD: z.coerce.number().positive().default(1),
   PD_PROMPT_VERSION: z.string().min(1).default("v1"),
+  PD_PHASE: z.enum(["diagnose-only", "repair"]).default("diagnose-only"),
 });
 
 const GitHubSchema = z.object({

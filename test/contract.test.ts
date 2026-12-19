@@ -49,6 +49,23 @@ describe("contractViolation", () => {
   });
 });
 
+describe("contractViolation in diagnose-only", () => {
+  const diagnosed: RepairContract = { ...fix, patch: undefined };
+  const rules = { allowPatch: false };
+
+  it.each<[string, RepairContract, string | null]>([
+    ["a fix diagnosis without a patch", diagnosed, null],
+    ["a fix with a patch", fix, "patch in diagnose-only phase"],
+    ["a dont_fix with a patch", { ...dontFix, patch: "--- a/x\n+++ b/x\n" }, "patch in diagnose-only phase"],
+    ["a valid dont_fix", dontFix, null],
+    ["a fix without an explanation", { ...diagnosed, explanation: undefined }, "fix requires patch and explanation"],
+    ["a fix with low confidence", { ...diagnosed, confidence: "low" }, "low confidence must be dont_fix"],
+    ["a fix with only log evidence", { ...diagnosed, evidence: [{ kind: "log", excerpt: "TypeError" }] }, "fix requires file evidence from a source file"],
+  ])("%s", (_name, contract, expected) => {
+    expect(contractViolation(contract, rules)).toBe(expected);
+  });
+});
+
 describe("RepairContract schema", () => {
   it("accepts both valid examples", () => {
     expect(RepairContract.safeParse(fix).success).toBe(true);
