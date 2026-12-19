@@ -1,0 +1,233 @@
+﻿2026-12-18T13:22:27.7370592Z Current runner version: '2.338.2'
+2026-12-18T13:22:27.7393371Z ##[group]Runner Image Provisioner
+2026-12-18T13:22:27.7394028Z Hosted Compute Agent
+2026-12-18T13:22:27.7394616Z Version: 20261207.648
+2026-12-18T13:22:27.7395166Z Commit: 28fb6ac5947595b6550f32bd231881ac121b6eb5
+2026-12-18T13:22:27.7395790Z Build Date: 2026-12-07T12:11:09Z
+2026-12-18T13:22:27.7396616Z Worker ID: {874d9c64-71c2-419a-874b-52cce63bd79a}
+2026-12-18T13:22:27.7397193Z Region: eastus2
+2026-12-18T13:22:27.7397711Z Cloud: Azure
+2026-12-18T13:22:27.7398183Z ##[endgroup]
+2026-12-18T13:22:27.7399338Z ##[group]Operating System
+2026-12-18T13:22:27.7399855Z Ubuntu
+2026-12-18T13:22:27.7400290Z 26.04.1
+2026-12-18T13:22:27.7400758Z LTS
+2026-12-18T13:22:27.7401249Z ##[endgroup]
+2026-12-18T13:22:27.7401689Z ##[group]Runner Image
+2026-12-18T13:22:27.7402275Z Image: ubuntu-26.04
+2026-12-18T13:22:27.7402740Z Version: 20261214.36.1
+2026-12-18T13:22:27.7403830Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261214.36/images/ubuntu/Ubuntu2604-Readme.md
+2026-12-18T13:22:27.7405421Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261214.36
+2026-12-18T13:22:27.7406405Z ##[endgroup]
+2026-12-18T13:22:27.7407308Z ##[group]GITHUB_TOKEN Permissions
+2026-12-18T13:22:27.7409162Z Contents: read
+2026-12-18T13:22:27.7409662Z Metadata: read
+2026-12-18T13:22:27.7410193Z ##[endgroup]
+2026-12-18T13:22:27.7411952Z Secret source: Actions
+2026-12-18T13:22:27.7412830Z Cache mode: write
+2026-12-18T13:22:27.7413837Z Prepare workflow directory
+2026-12-18T13:22:27.7781489Z Prepare all required actions
+2026-12-18T13:22:27.7862936Z Getting action download info
+2026-12-18T13:22:28.0235655Z Download action repository 'actions/checkout@v7' (SHA:3d3c42e5aac5ba805825da76410c181273ba90b1)
+2026-12-18T13:22:28.1871690Z Download action repository 'actions/setup-node@v7' (SHA:8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce)
+2026-12-18T13:22:28.5760275Z Complete job name: test
+2026-12-18T13:22:28.6511619Z ##[group]Run actions/checkout@v7
+2026-12-18T13:22:28.6512318Z with:
+2026-12-18T13:22:28.6512720Z   repository: ncbaral/pipeline-doctor-sample
+2026-12-18T13:22:28.6515927Z   token: ***
+2026-12-18T13:22:28.6516531Z   ssh-strict: true
+2026-12-18T13:22:28.6516915Z   ssh-user: git
+2026-12-18T13:22:28.6517280Z   persist-credentials: true
+2026-12-18T13:22:28.6517679Z   clean: true
+2026-12-18T13:22:28.6518040Z   sparse-checkout-cone-mode: true
+2026-12-18T13:22:28.6518469Z   fetch-depth: 1
+2026-12-18T13:22:28.6518824Z   fetch-tags: false
+2026-12-18T13:22:28.6519195Z   show-progress: true
+2026-12-18T13:22:28.6519560Z   lfs: false
+2026-12-18T13:22:28.6519907Z   submodules: false
+2026-12-18T13:22:28.6520270Z   set-safe-directory: true
+2026-12-18T13:22:28.6520675Z   allow-unsafe-pr-checkout: false
+2026-12-18T13:22:28.6521275Z ##[endgroup]
+2026-12-18T13:22:28.7398570Z Syncing repository: ncbaral/pipeline-doctor-sample
+2026-12-18T13:22:28.7400232Z ##[group]Getting Git version info
+2026-12-18T13:22:28.7401072Z Working directory is '/home/runner/work/pipeline-doctor-sample/pipeline-doctor-sample'
+2026-12-18T13:22:28.7478995Z [command]/usr/bin/git version
+2026-12-18T13:22:28.7527380Z git version 2.56.1
+2026-12-18T13:22:28.7545659Z ##[endgroup]
+2026-12-18T13:22:28.7555539Z Temporarily overriding HOME='/home/runner/work/_temp/7d97ffb7-a0c5-406a-85bb-58f42de34c45' before making global git config changes
+2026-12-18T13:22:28.7557812Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-18T13:22:28.7560855Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/pipeline-doctor-sample/pipeline-doctor-sample
+2026-12-18T13:22:28.7745522Z Deleting the contents of '/home/runner/work/pipeline-doctor-sample/pipeline-doctor-sample'
+2026-12-18T13:22:28.7747784Z ##[group]Determining repository object format
+2026-12-18T13:22:28.7749062Z ##[endgroup]
+2026-12-18T13:22:28.7750184Z ##[group]Initializing the repository
+2026-12-18T13:22:28.7759933Z [command]/usr/bin/git init /home/runner/work/pipeline-doctor-sample/pipeline-doctor-sample
+2026-12-18T13:22:28.8111253Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-18T13:22:28.8112740Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-18T13:22:28.8113980Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-18T13:22:28.8114980Z hint: call:
+2026-12-18T13:22:28.8118990Z hint:
+2026-12-18T13:22:28.8120078Z hint: 	git config --global init.defaultBranch <name>
+2026-12-18T13:22:28.8121130Z hint:
+2026-12-18T13:22:28.8122089Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-18T13:22:28.8123610Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-18T13:22:28.8124993Z hint:
+2026-12-18T13:22:28.8125785Z hint: 	git branch -m <name>
+2026-12-18T13:22:28.8127676Z hint:
+2026-12-18T13:22:28.8128996Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-18T13:22:28.8131613Z Initialized empty Git repository in /home/runner/work/pipeline-doctor-sample/pipeline-doctor-sample/.git/
+2026-12-18T13:22:28.8139005Z [command]/usr/bin/git remote add origin https://github.com/ncbaral/pipeline-doctor-sample
+2026-12-18T13:22:28.8324963Z ##[endgroup]
+2026-12-18T13:22:28.8325642Z ##[group]Disabling automatic garbage collection
+2026-12-18T13:22:28.8328508Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-18T13:22:28.8929594Z ##[endgroup]
+2026-12-18T13:22:28.8930544Z ##[group]Setting up auth
+2026-12-18T13:22:28.8931209Z Removing SSH command configuration
+2026-12-18T13:22:28.8935495Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-18T13:22:28.8969350Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-18T13:22:28.9570715Z Removing HTTP extra header
+2026-12-18T13:22:28.9576736Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-18T13:22:28.9606816Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-18T13:22:28.9851832Z Removing includeIf entries pointing to credentials config files
+2026-12-18T13:22:28.9852691Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-18T13:22:28.9882775Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-18T13:22:29.0126802Z [command]/usr/bin/git config --file /home/runner/work/_temp/git-credentials-ce470696-8fdb-4e17-b0f3-3d023e8de17a.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-18T13:22:29.0709714Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/pipeline-doctor-sample/pipeline-doctor-sample/.git.path /home/runner/work/_temp/git-credentials-ce470696-8fdb-4e17-b0f3-3d023e8de17a.config
+2026-12-18T13:22:29.0744924Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/pipeline-doctor-sample/pipeline-doctor-sample/.git/worktrees/*.path /home/runner/work/_temp/git-credentials-ce470696-8fdb-4e17-b0f3-3d023e8de17a.config
+2026-12-18T13:22:29.1105825Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-ce470696-8fdb-4e17-b0f3-3d023e8de17a.config
+2026-12-18T13:22:29.1142834Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-ce470696-8fdb-4e17-b0f3-3d023e8de17a.config
+2026-12-18T13:22:29.1172974Z ##[endgroup]
+2026-12-18T13:22:29.1173905Z ##[group]Fetching the repository
+2026-12-18T13:22:29.1180412Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +6135e20e3b397fcf2fabb58dbee4ac4e6180d6bc:refs/remotes/origin/case-09
+2026-12-18T13:22:29.3328559Z From https://github.com/ncbaral/pipeline-doctor-sample
+2026-12-18T13:22:29.3330095Z  * [new ref]         6135e20e3b397fcf2fabb58dbee4ac4e6180d6bc -> origin/case-09
+2026-12-18T13:22:29.3336443Z [command]/usr/bin/git branch --list --remote origin/case-09
+2026-12-18T13:22:29.3361745Z   origin/case-09
+2026-12-18T13:22:29.3368994Z [command]/usr/bin/git rev-parse refs/remotes/origin/case-09
+2026-12-18T13:22:29.3390881Z 6135e20e3b397fcf2fabb58dbee4ac4e6180d6bc
+2026-12-18T13:22:29.3394789Z ##[endgroup]
+2026-12-18T13:22:29.3395736Z ##[group]Determining the checkout info
+2026-12-18T13:22:29.3397301Z ##[endgroup]
+2026-12-18T13:22:29.3399161Z [command]/usr/bin/git sparse-checkout disable
+2026-12-18T13:22:29.3476708Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-18T13:22:29.3506398Z ##[group]Checking out the ref
+2026-12-18T13:22:29.3509693Z [command]/usr/bin/git checkout --progress --force -B case-09 refs/remotes/origin/case-09
+2026-12-18T13:22:29.3580961Z Switched to a new branch 'case-09'
+2026-12-18T13:22:29.3585970Z branch 'case-09' set up to track 'origin/case-09'.
+2026-12-18T13:22:29.3591981Z ##[endgroup]
+2026-12-18T13:22:29.3633400Z [command]/usr/bin/git log -1 --format=%H
+2026-12-18T13:22:29.3657341Z 6135e20e3b397fcf2fabb58dbee4ac4e6180d6bc
+2026-12-18T13:22:29.3985156Z ##[group]Run actions/setup-node@v7
+2026-12-18T13:22:29.3986063Z with:
+2026-12-18T13:22:29.3986912Z   node-version: 22
+2026-12-18T13:22:29.3987627Z   cache: npm
+2026-12-18T13:22:29.3988329Z   check-latest: false
+2026-12-18T13:22:29.3989088Z   allow-alpha: false
+2026-12-18T13:22:29.3995989Z   token: ***
+2026-12-18T13:22:29.3996876Z   package-manager-cache: true
+2026-12-18T13:22:29.3997705Z ##[endgroup]
+2026-12-18T13:22:29.5096014Z Found in cache @ /opt/hostedtoolcache/node/22.24.0/x64
+2026-12-18T13:22:29.6213156Z ##[group]Environment details
+2026-12-18T13:22:30.0024641Z node: v22.24.0
+2026-12-18T13:22:30.0100933Z npm: 10.9.9
+2026-12-18T13:22:30.0101299Z yarn: 1.22.22
+2026-12-18T13:22:30.0103564Z ##[endgroup]
+2026-12-18T13:22:30.0103993Z [command]/opt/hostedtoolcache/node/22.24.0/x64/bin/npm config get cache
+2026-12-18T13:22:30.0966625Z /home/runner/.npm
+2026-12-18T13:22:30.1746124Z Cache hit for: node-cache-Linux-x64-npm-1cc3a32e53e6afc7cb2206b83f06016748c49893e8bc778df2359ce7ce74b659
+2026-12-18T13:22:30.4621044Z Received 39842895 of 39842895 (100.0%), 154.5 MBs/sec
+2026-12-18T13:22:30.4622130Z Cache Size: ~38 MB (39842895 B)
+2026-12-18T13:22:30.4755527Z [command]/usr/bin/tar -xf /home/runner/work/_temp/61c692cb-50f1-47ba-b0b2-9847682327b7/cache.tzst -P -C /home/runner/work/pipeline-doctor-sample/pipeline-doctor-sample --use-compress-program unzstd
+2026-12-18T13:22:30.5611912Z Cache restored successfully
+2026-12-18T13:22:30.5641510Z Cache restored from key: node-cache-Linux-x64-npm-1cc3a32e53e6afc7cb2206b83f06016748c49893e8bc778df2359ce7ce74b659
+2026-12-18T13:22:30.5798824Z ##[group]Run npm ci
+2026-12-18T13:22:30.5799124Z [36;1mnpm ci[0m
+2026-12-18T13:22:30.5844108Z shell: /usr/bin/bash -e {0}
+2026-12-18T13:22:30.5844414Z ##[endgroup]
+2026-12-18T13:22:32.2511204Z 
+2026-12-18T13:22:32.2518076Z added 130 packages, and audited 131 packages in 2s
+2026-12-18T13:22:32.2518393Z 
+2026-12-18T13:22:32.2518704Z 41 packages are looking for funding
+2026-12-18T13:22:32.2519120Z   run `npm fund` for details
+2026-12-18T13:22:32.2519442Z 
+2026-12-18T13:22:32.2519595Z found 0 vulnerabilities
+2026-12-18T13:22:32.2991940Z ##[group]Run npm run lint
+2026-12-18T13:22:32.2992213Z [36;1mnpm run lint[0m
+2026-12-18T13:22:32.3028307Z shell: /usr/bin/bash -e {0}
+2026-12-18T13:22:32.3028571Z ##[endgroup]
+2026-12-18T13:22:32.3887109Z 
+2026-12-18T13:22:32.3887782Z > pipeline-doctor-sample@0.1.0 lint
+2026-12-18T13:22:32.3888214Z > eslint .
+2026-12-18T13:22:32.3888366Z 
+2026-12-18T13:22:33.2103248Z ##[group]Run npm run typecheck
+2026-12-18T13:22:33.2103527Z [36;1mnpm run typecheck[0m
+2026-12-18T13:22:33.2136873Z shell: /usr/bin/bash -e {0}
+2026-12-18T13:22:33.2137115Z ##[endgroup]
+2026-12-18T13:22:33.2974885Z 
+2026-12-18T13:22:33.2975414Z > pipeline-doctor-sample@0.1.0 typecheck
+2026-12-18T13:22:33.2975760Z > tsc --noEmit
+2026-12-18T13:22:33.2975911Z 
+2026-12-18T13:22:34.3000381Z ##[group]Run npm test
+2026-12-18T13:22:34.3000636Z [36;1mnpm test[0m
+2026-12-18T13:22:34.3035581Z shell: /usr/bin/bash -e {0}
+2026-12-18T13:22:34.3035836Z ##[endgroup]
+2026-12-18T13:22:34.4319070Z 
+2026-12-18T13:22:34.4319834Z > pipeline-doctor-sample@0.1.0 test
+2026-12-18T13:22:34.4320265Z > vitest run
+2026-12-18T13:22:34.4320427Z 
+2026-12-18T13:22:34.7334196Z 
+2026-12-18T13:22:34.7337260Z [1m[30m[46m RUN [49m[39m[22m [36mv5.1.2 [39m[90m/home/runner/work/pipeline-doctor-sample/pipeline-doctor-sample[39m
+2026-12-18T13:22:34.7338037Z 
+2026-12-18T13:22:34.9228263Z  [32m✓[39m test/users.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+2026-12-18T13:22:34.9311143Z  [32m✓[39m test/cart.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+2026-12-18T13:22:34.9360602Z  [32m✓[39m test/pricing.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+2026-12-18T13:22:35.0749466Z  [32m✓[39m test/dates.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+2026-12-18T13:22:35.1068561Z  [32m✓[39m test/index.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 25[2mms[22m[39m
+2026-12-18T13:22:35.1074563Z  [32m✓[39m test/format.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 63[2mms[22m[39m
+2026-12-18T13:22:35.1117428Z 
+2026-12-18T13:22:35.1121754Z [2m Test Files [22m [1m[32m6 passed[39m[22m[90m (6)[39m
+2026-12-18T13:22:35.1122796Z [2m      Tests [22m [1m[32m19 passed[39m[22m[90m (19)[39m
+2026-12-18T13:22:35.1123415Z [2m   Start at [22m 13:22:34
+2026-12-18T13:22:35.1127552Z [2m   Duration [22m 370ms[2m (transform 39%, tests 32%, import 22%, worker 7%)[22m
+2026-12-18T13:22:35.1136827Z 
+2026-12-18T13:22:35.1446176Z ##[group]Run node scripts/smoke.js
+2026-12-18T13:22:35.1446688Z [36;1mnode scripts/smoke.js[0m
+2026-12-18T13:22:35.1478984Z shell: /usr/bin/bash -e {0}
+2026-12-18T13:22:35.1479239Z env:
+2026-12-18T13:22:35.1479406Z   DEMO_API_TOKEN: 
+2026-12-18T13:22:35.1479583Z ##[endgroup]
+2026-12-18T13:22:35.1764609Z DEMO_API_TOKEN is not set
+2026-12-18T13:22:35.1804366Z ##[error]Process completed with exit code 1.
+2026-12-18T13:22:35.1925999Z Post job cleanup.
+2026-12-18T13:22:35.2669040Z [command]/usr/bin/git version
+2026-12-18T13:22:35.2711977Z git version 2.56.1
+2026-12-18T13:22:35.2745923Z Temporarily overriding HOME='/home/runner/work/_temp/274de398-737f-46ad-9262-a9dab55ffa93' before making global git config changes
+2026-12-18T13:22:35.2747201Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-18T13:22:35.2751166Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/pipeline-doctor-sample/pipeline-doctor-sample
+2026-12-18T13:22:35.2785153Z Removing SSH command configuration
+2026-12-18T13:22:35.2791125Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-18T13:22:35.2828532Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-18T13:22:35.3122303Z Removing HTTP extra header
+2026-12-18T13:22:35.3128540Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-18T13:22:35.3169676Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-18T13:22:35.3456142Z Removing includeIf entries pointing to credentials config files
+2026-12-18T13:22:35.3463638Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-18T13:22:35.3493959Z includeif.gitdir:/home/runner/work/pipeline-doctor-sample/pipeline-doctor-sample/.git.path
+2026-12-18T13:22:35.3495247Z includeif.gitdir:/home/runner/work/pipeline-doctor-sample/pipeline-doctor-sample/.git/worktrees/*.path
+2026-12-18T13:22:35.3496898Z includeif.gitdir:/github/workspace/.git.path
+2026-12-18T13:22:35.3497515Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-18T13:22:35.3503135Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/pipeline-doctor-sample/pipeline-doctor-sample/.git.path
+2026-12-18T13:22:35.3526150Z /home/runner/work/_temp/git-credentials-ce470696-8fdb-4e17-b0f3-3d023e8de17a.config
+2026-12-18T13:22:35.3535037Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/pipeline-doctor-sample/pipeline-doctor-sample/.git.path \/home\/runner\/work\/_temp\/git\-credentials\-ce470696\-8fdb\-4e17\-b0f3\-3d023e8de17a\.config
+2026-12-18T13:22:35.3570455Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/pipeline-doctor-sample/pipeline-doctor-sample/.git/worktrees/*.path
+2026-12-18T13:22:35.3594508Z /home/runner/work/_temp/git-credentials-ce470696-8fdb-4e17-b0f3-3d023e8de17a.config
+2026-12-18T13:22:35.3602595Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/pipeline-doctor-sample/pipeline-doctor-sample/.git/worktrees/*.path \/home\/runner\/work\/_temp\/git\-credentials\-ce470696\-8fdb\-4e17\-b0f3\-3d023e8de17a\.config
+2026-12-18T13:22:35.3634922Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+2026-12-18T13:22:35.3657407Z /github/runner_temp/git-credentials-ce470696-8fdb-4e17-b0f3-3d023e8de17a.config
+2026-12-18T13:22:35.3664120Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \/github\/runner_temp\/git\-credentials\-ce470696\-8fdb\-4e17\-b0f3\-3d023e8de17a\.config
+2026-12-18T13:22:35.3694494Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-18T13:22:35.3715354Z /github/runner_temp/git-credentials-ce470696-8fdb-4e17-b0f3-3d023e8de17a.config
+2026-12-18T13:22:35.3721922Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-ce470696\-8fdb\-4e17\-b0f3\-3d023e8de17a\.config
+2026-12-18T13:22:35.3751850Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-18T13:22:35.3987075Z Removing credentials config '/home/runner/work/_temp/git-credentials-ce470696-8fdb-4e17-b0f3-3d023e8de17a.config'
+2026-12-18T13:22:35.4120357Z Cleaning up orphan processes

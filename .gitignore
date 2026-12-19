@@ -159,3 +159,8 @@ vite.config.ts.timestamp-*
 # Pipeline Doctor: never commit keys or secrets
 secrets/
 *.pem
+
+# Source and test fixtures that the Node template would ignore
+!src/logs/
+!test/fixtures/logs/
+!test/fixtures/logs/*.log
