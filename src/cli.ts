@@ -1,6 +1,7 @@
 import { config as loadDotenv } from "dotenv";
 import { ConfigError, loadGitHubConfig } from "./config.js";
 import { createApp, installationOctokit } from "./github/app.js";
+import { buildPrompt, prepareLog } from "./agent/prompt.js";
 import { loadRun } from "./github/runs.js";
 
 loadDotenv({ quiet: true });
@@ -27,28 +28,37 @@ async function whoami(): Promise<void> {
   }
 }
 
-async function run(): Promise<void> {
+function runArgs(usage: string): { owner: string; repo: string; runId: number; attempt?: number } {
   const [target, runIdArg, attemptArg] = process.argv.slice(3);
   const [owner, repo] = (target ?? "").split("/");
   const runId = Number(runIdArg);
-  if (!owner || !repo || !Number.isInteger(runId)) {
-    throw new UsageError("Usage: pd run <owner/repo> <runId> [attempt]");
-  }
   const attempt = attemptArg === undefined ? undefined : Number(attemptArg);
-  const octokit = await installationOctokit();
-  const bundle = await loadRun(octokit, owner, repo, runId, attempt);
+  if (!owner || !repo || !Number.isInteger(runId) || (attempt !== undefined && !Number.isInteger(attempt))) {
+    throw new UsageError(`Usage: pd ${usage} <owner/repo> <runId> [attempt]`);
+  }
+  return { owner, repo, runId, attempt };
+}
+
+async function run(): Promise<void> {
+  const { owner, repo, runId, attempt } = runArgs("run");
+  const bundle = await loadRun(await installationOctokit(), owner, repo, runId, attempt);
 
   console.log(`Run ${bundle.runId} attempt ${bundle.attempt}: ${bundle.workflowName} on ${bundle.headBranch} @ ${bundle.headSha.slice(0, 7)}`);
   console.log(`Failed jobs: ${bundle.failedJobs.length}`);
   for (const job of bundle.failedJobs) {
-    console.log(`\n== ${job.name} (job ${job.id})`);
-    console.log(`Failed steps: ${job.failedSteps.join(", ") || "(none)"}`);
-    console.log(`Log: ${job.log.length} chars, ${job.log.split("\n").length} lines. Last 15 lines:`);
-    console.log(job.log.trimEnd().split("\n").slice(-15).join("\n"));
+    console.log(`  ${job.name}: ${job.failedSteps.join(", ") || "(no failed step)"}, log ${job.log.length} chars`);
   }
 }
 
-const commands: Record<string, () => Promise<void>> = { whoami, run };
+async function load(): Promise<void> {
+  const { owner, repo, runId, attempt } = runArgs("load");
+  const bundle = await loadRun(await installationOctokit(), owner, repo, runId, attempt);
+  const prompt = buildPrompt(bundle, prepareLog(bundle), { allowPatch: false });
+  console.log(prompt);
+  console.error(`\n[${prompt.length} chars, about ${Math.ceil(prompt.length / 4)} tokens]`);
+}
+
+const commands: Record<string, () => Promise<void>> = { whoami, run, load };
 
 async function main(): Promise<void> {
   const name = process.argv[2] ?? "";
