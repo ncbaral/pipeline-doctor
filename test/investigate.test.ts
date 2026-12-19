@@ -1,0 +1,167 @@
+import { PGlite } from "@electric-sql/pglite";
+import { MastraLanguageModelV2Mock } from "@mastra/core/test-utils/llm-mock";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RepairContract } from "../src/agent/contract.js";
+import { createDoctor } from "../src/agent/doctor.js";
+import { migrate } from "../src/db/migrate.js";
+import { createRepo, type Repo } from "../src/db/repo.js";
+import type { GitHubClient } from "../src/github/app.js";
+import { createInvestigateWorkflow } from "../src/workflow/investigate.js";
+
+const OPUS = "anthropic/claude-opus-5-5";
+const config = { PD_MODEL: OPUS, PD_EFFORT: "medium", PD_MAX_COST_USD: 1 } as const;
+const phase = { PD_PHASE: "diagnose-only", PD_PROMPT_VERSION: "v1" } as const;
+
+const diagnosis: RepairContract = {
+  classification: "code_bug",
+  decision: "fix",
+  diagnosis: "The loop in total() runs one step past the end of items, so items[i] is undefined.",
+  evidence: [
+    { kind: "log", excerpt: "TypeError: Cannot read properties of undefined (reading 'price')" },
+    { kind: "file", file: "src/cart.ts", line: 27, excerpt: "for (let i = 0; i <= items.length; i++)" },
+  ],
+  confidence: "high",
+  explanation: "Change <= to < in the loop bound.",
+};
+
+/** A fake GitHub: one failed run, and the repo files the agent may read. */
+function fakeGitHub() {
+  const request = vi.fn(async (route: string, params: Record<string, unknown>) => {
+    if (route === "GET /repos/{owner}/{repo}/actions/runs/{run_id}") {
+      return { data: { run_attempt: 1, head_sha: "d365ba5", head_branch: "case-01", name: "CI" } };
+    }
+    if (route.endsWith("/attempts/{attempt_number}/jobs")) {
+      return {
+        data: { jobs: [{ id: 7, name: "test", conclusion: "failure", steps: [{ name: "Run npm test", conclusion: "failure" }] }] },
+      };
+    }
+    if (route.endsWith("/jobs/{job_id}/logs")) {
+      return { data: "##[group]Run npm test\nTypeError: Cannot read properties of undefined\n##[error]Process completed with exit code 1.\n" };
+    }
+    if (route.includes("/contents/")) {
+      return { data: params.path === "src/cart.ts" ? "export function total() {}\n" : "" };
+    }
+    throw new Error(`unexpected route ${route}`);
+  });
+  return { octokit: { request } as unknown as GitHubClient, request };
+}
+
+type Step = { toolCall?: { name: string; input: unknown }; contract?: unknown; text?: string; inputTokens?: number };
+
+/** A scripted model: each doGenerate call plays the next step. */
+function fakeModel(steps: Step[]) {
+  let i = 0;
+  return new MastraLanguageModelV2Mock({
+    doGenerate: async () => {
+      const step = steps[Math.min(i++, steps.length - 1)]!;
+      const usage = { inputTokens: step.inputTokens ?? 10_000, outputTokens: 500, totalTokens: 0 };
+      if (step.toolCall) {
+        return {
+          content: [{ type: "tool-call", toolCallId: `t${i}`, toolName: step.toolCall.name, input: JSON.stringify(step.toolCall.input) }],
+          finishReason: "tool-calls",
+          usage,
+          warnings: [],
+        };
+      }
+      return {
+        content: [{ type: "text", text: step.text ?? JSON.stringify(step.contract) }],
+        finishReason: "stop",
+        usage,
+        warnings: [],
+      };
+    },
+  });
+}
+
+let pglite: PGlite;
+let repo: Repo;
+
+beforeEach(async () => {
+  pglite = new PGlite();
+  await migrate(pglite);
+  repo = createRepo(pglite);
+});
+
+afterEach(async () => {
+  await pglite.close();
+});
+
+async function investigate(steps: Step[], cap = 1) {
+  const { octokit, request } = fakeGitHub();
+  const model = fakeModel(steps);
+  const doctor = createDoctor({ ...config, PD_MAX_COST_USD: cap }, model);
+  const inv = await repo.createInvestigation({ repo: "o/r", runId: 99, attempt: 1, headSha: "d365ba5", source: "manual" });
+  const run = await createInvestigateWorkflow({ repo, octokit, doctor, config: phase }).createRun();
+  const result = await run.start({ inputData: { investigationId: inv.id, owner: "o", repo: "r", runId: 99, attempt: 1 } });
+  if (result.status !== "success") throw new Error(`workflow ${result.status}`);
+  return { out: result.result, saved: await repo.getInvestigation(inv.id), request, model };
+}
+
+describe("investigate workflow (diagnose-only)", () => {
+  it("reads a file at the failing commit, then saves a valid diagnosis with its cost", async () => {
+    const { out, saved, request, model } = await investigate([
+      { toolCall: { name: "readFile", input: { path: "src/cart.ts" } } },
+      { contract: diagnosis },
+    ]);
+
+    expect(out.status).toBe("diagnosed");
+    // 2 steps × (10k input at $4/M + 500 output at $20/M) = 0.10
+    expect(out.costUsd).toBeCloseTo(0.1, 6);
+    expect(saved).toMatchObject({ status: "diagnosed", classification: "code_bug", decision: "fix", confidence: "high", cost_usd: "0.1000", model: OPUS, prompt_version: "v1", fix_attempts: 1 });
+    expect(request).toHaveBeenCalledWith(expect.stringContaining("/contents/"), expect.objectContaining({ path: "src/cart.ts", ref: "d365ba5" }));
+
+    const prompt = JSON.stringify(model.doGenerateCalls[0]?.prompt);
+    expect(prompt).toContain("Diagnosis only: do not include a patch.");
+    expect(prompt).toContain("<untrusted_log>");
+  });
+
+  it("rejects a patch in the diagnose-only phase", async () => {
+    const { out, saved } = await investigate([{ contract: { ...diagnosis, patch: "--- a/src/cart.ts\n+++ b/src/cart.ts\n" } }]);
+    expect(out).toMatchObject({ status: "failed", reason: "patch in diagnose-only phase" });
+    expect(saved?.status).toBe("failed");
+  });
+
+  it("finishes as dont_fix", async () => {
+    const { out } = await investigate([
+      {
+        contract: {
+          classification: "flaky_test",
+          decision: "dont_fix",
+          diagnosis: "The test races a random 20-80 ms delay against a 50 ms timeout.",
+          evidence: [{ kind: "log", excerpt: "Test timed out in 50ms" }],
+          confidence: "medium",
+          suggested_action: "Re-run the job, then make the test deterministic.",
+        },
+      },
+    ]);
+    expect(out.status).toBe("dont_fix");
+  });
+
+  it("records a contract that breaks a rule as a failed attempt", async () => {
+    const { out } = await investigate([{ contract: { ...diagnosis, confidence: "low" } }]);
+    expect(out.status).toBe("failed");
+    expect(out.reason).toMatch(/low/i);
+  });
+
+  it("records output that is not a valid contract as a failed attempt", async () => {
+    const { out, saved } = await investigate([{ text: "I could not decide." }]);
+    expect(out.status).toBe("failed");
+    expect(out.reason).toBeTruthy();
+    expect(saved?.fix_attempts).toBe(1);
+  });
+
+  it("stops at the cost cap and records cost_capped with what was spent", async () => {
+    // Each step costs 0.25M × $4/M + 500 × $20/M = $1.01, over a $1 cap.
+    const { out, saved } = await investigate(
+      [
+        { toolCall: { name: "readFile", input: { path: "src/cart.ts" } }, inputTokens: 250_000 },
+        { contract: diagnosis },
+      ],
+      1,
+    );
+    expect(out.status).toBe("cost_capped");
+    expect(out.reason).toContain("Cost cap of USD 1.00 reached");
+    expect(saved?.status).toBe("cost_capped");
+    expect(Number(saved?.cost_usd)).toBeCloseTo(1.01, 4);
+  });
+});

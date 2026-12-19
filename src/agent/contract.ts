@@ -29,12 +29,17 @@ export const RepairContract = z.object({
 
 export type RepairContract = z.infer<typeof RepairContract>;
 
-/** Rules enforced in code on top of the schema. Returns the reason, or null if the contract is fine. */
-export function contractViolation(c: RepairContract): string | null {
+/**
+ * Rules enforced in code on top of the schema. Returns the reason, or null if the contract is fine.
+ * With allowPatch false (diagnose-only), a fix must come without a patch; everything else still applies.
+ */
+export function contractViolation(c: RepairContract, opts: { allowPatch: boolean } = { allowPatch: true }): string | null {
+  if (!opts.allowPatch && c.patch) return "patch in diagnose-only phase";
   if (c.decision === "fix") {
     if (c.classification !== "code_bug") return "fix requires code_bug";
     if (c.confidence === "low") return "low confidence must be dont_fix";
-    if (!c.patch || !c.explanation) return "fix requires patch and explanation";
+    if (!c.explanation) return "fix requires patch and explanation";
+    if (opts.allowPatch && !c.patch) return "fix requires patch and explanation";
     if (!c.evidence.some((e) => e.kind === "file" && e.file)) return "fix requires file evidence from a source file";
     return null;
   }

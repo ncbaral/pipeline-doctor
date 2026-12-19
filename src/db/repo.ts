@@ -114,15 +114,29 @@ export function createRepo(sql: Sql) {
       );
     },
 
-    /** Records why attempt n failed and marks the investigation failed. */
-    async failAttempt(id: string, n: number, error: string): Promise<{ investigationId: string; status: "failed" }> {
+    /**
+     * Records why attempt n failed, with what it cost, and ends the investigation as
+     * failed (or cost_capped when the cost cap stopped it).
+     */
+    async failAttempt(
+      id: string,
+      n: number,
+      error: string,
+      opts: { costUsd?: number; inputTokens?: number; outputTokens?: number; costCapped?: boolean } = {},
+    ): Promise<{ investigationId: string; status: "failed" | "cost_capped" }> {
+      const status = opts.costCapped ? "cost_capped" : "failed";
+      const costUsd = opts.costUsd ?? 0;
       await sql.query(
-        `INSERT INTO attempts (investigation_id, n, error) VALUES ($1, $2, $3)
+        `INSERT INTO attempts (investigation_id, n, error, cost_usd, input_tokens, output_tokens)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (investigation_id, n) DO UPDATE SET error = EXCLUDED.error`,
-        [id, n, error],
+        [id, n, error, costUsd, opts.inputTokens ?? null, opts.outputTokens ?? null],
       );
-      await sql.query("UPDATE investigations SET status = 'failed', updated_at = now() WHERE id = $1", [id]);
-      return { investigationId: id, status: "failed" };
+      await sql.query(
+        "UPDATE investigations SET status = $2, cost_usd = cost_usd + $3, updated_at = now() WHERE id = $1",
+        [id, status, costUsd],
+      );
+      return { investigationId: id, status };
     },
 
     async finish<S extends FinalStatus>(id: string, status: S): Promise<{ investigationId: string; status: S }> {
