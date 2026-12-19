@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ConfigError, loadGitHubConfig, loadModelConfig } from "../src/config.js";
+import { ConfigError, loadDatabaseConfig, loadGitHubConfig, loadModelConfig } from "../src/config.js";
 
 describe("loadModelConfig", () => {
   it("applies defaults", () => {
@@ -38,5 +38,20 @@ describe("loadGitHubConfig", () => {
 
   it("rejects a non-numeric app id", () => {
     expect(() => loadGitHubConfig({ ...valid, GITHUB_APP_ID: "abc" })).toThrow("GITHUB_APP_ID:");
+  });
+});
+
+describe("loadDatabaseConfig", () => {
+  it("accepts a postgres connection string", () => {
+    const url = "postgresql://localhost:5432/app";
+    expect(loadDatabaseConfig({ DATABASE_URL: url }).DATABASE_URL).toBe(url);
+  });
+
+  it("says DATABASE_URL is missing", () => {
+    expect(() => loadDatabaseConfig({})).toThrow(/DATABASE_URL is missing/);
+  });
+
+  it("rejects a value that is not a postgres URL", () => {
+    expect(() => loadDatabaseConfig({ DATABASE_URL: "mysql://x" })).toThrow(/postgres/);
   });
 });
