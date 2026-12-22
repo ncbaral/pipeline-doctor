@@ -2,7 +2,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { MastraLanguageModelV2Mock } from "@mastra/core/test-utils/llm-mock";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepairContract } from "../src/agent/contract.js";
-import { createDoctor } from "../src/agent/doctor.js";
+import { createDoctor, effortOptions } from "../src/agent/doctor.js";
 import { migrate } from "../src/db/migrate.js";
 import { createRepo, type Repo } from "../src/db/repo.js";
 import type { GitHubClient } from "../src/github/app.js";
@@ -163,5 +163,13 @@ describe("investigate workflow (diagnose-only)", () => {
     expect(out.reason).toContain("Cost cap of USD 1.00 reached");
     expect(saved?.status).toBe("cost_capped");
     expect(Number(saved?.cost_usd)).toBeCloseTo(1.01, 4);
+  });
+});
+
+describe("effortOptions", () => {
+  it("sends effort to Anthropic and a thinking level to Gemini", () => {
+    expect(effortOptions(OPUS, "high")).toEqual({ anthropic: { effort: "high" } });
+    expect(effortOptions("google/gemini-3.8-flash", "medium")).toEqual({ google: { thinkingConfig: { thinkingLevel: "medium" } } });
+    expect(effortOptions("google/gemini-3.8-flash", "max")).toEqual({ google: { thinkingConfig: { thinkingLevel: "xhigh" } } });
   });
 });

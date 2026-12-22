@@ -16,6 +16,16 @@ describe("loadModelConfig", () => {
   it("rejects invalid values", () => {
     expect(() => loadModelConfig({ ANTHROPIC_API_KEY: "k", PD_EFFORT: "extreme" })).toThrow(ConfigError);
   });
+
+  it("requires the Google key for a Gemini model, and not the Anthropic one", () => {
+    const env = { PD_MODEL: "google/gemini-3.8-flash" };
+    expect(() => loadModelConfig(env)).toThrow("GOOGLE_GENERATIVE_AI_API_KEY is missing");
+    expect(loadModelConfig({ ...env, GOOGLE_GENERATIVE_AI_API_KEY: "g" }).PD_MODEL).toBe("google/gemini-3.8-flash");
+  });
+
+  it("rejects a provider it has no key for", () => {
+    expect(() => loadModelConfig({ PD_MODEL: "openai/gpt-x", OPENAI_API_KEY: "k" })).toThrow(/anthropic\/<model> or google/);
+  });
 });
 
 describe("loadGitHubConfig", () => {

@@ -1,6 +1,6 @@
 import { Agent } from "@mastra/core/agent";
 import { RequestContext } from "@mastra/core/request-context";
-import type { ModelConfig } from "../config.js";
+import { providerOf, type ModelConfig } from "../config.js";
 import { RepairContract } from "./contract.js";
 import { CostCapError, CostMeter } from "./cost.js";
 import { DOCTOR_CONTEXT_KEY, listFiles, readFile, type DoctorContext } from "./tools.js";
@@ -31,6 +31,7 @@ export const MAX_STEPS = 12;
 export const MAX_OUTPUT_TOKENS = 16_000;
 
 type AgentModel = ConstructorParameters<typeof Agent>[0]["model"];
+type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
 export interface Usage {
   inputTokens: number;
@@ -46,6 +47,14 @@ export interface Doctor {
 }
 
 type DoctorConfig = Pick<ModelConfig, "PD_MODEL" | "PD_EFFORT" | "PD_MAX_COST_USD">;
+
+/** PD_EFFORT as each provider spells it. Gemini's highest thinking level is xhigh. */
+export function effortOptions(model: string, effort: ModelConfig["PD_EFFORT"]): Record<string, { [key: string]: Json }> {
+  if (providerOf(model) === "google") {
+    return { google: { thinkingConfig: { thinkingLevel: effort === "max" ? "xhigh" : effort } } };
+  }
+  return { anthropic: { effort } };
+}
 
 /**
  * Builds the read-only diagnosis agent. `languageModel` replaces the model in tests;
@@ -79,7 +88,7 @@ export function createDoctor(config: DoctorConfig, languageModel?: AgentModel): 
             meter.add(step.usage);
           },
           modelSettings: { maxOutputTokens: MAX_OUTPUT_TOKENS },
-          providerOptions: { anthropic: { effort: config.PD_EFFORT } },
+          providerOptions: effortOptions(config.PD_MODEL, config.PD_EFFORT),
           structuredOutput: { schema: RepairContract },
         });
         if (!result.object) {

@@ -35,3 +35,10 @@ describe("CostMeter", () => {
     expect(() => new CostMeter("anthropic/claude-unknown", 1)).toThrow("No price for model");
   });
 });
+
+describe("Gemini pricing", () => {
+  it("prices gemini-3.8-flash at its paid rate", () => {
+    const cost = stepCostUsd(PRICES["google/gemini-3.8-flash"]!, { inputTokens: 1_000_000, outputTokens: 100_000 });
+    expect(cost).toBeCloseTo(1.5 + 0.75, 6);
+  });
+});
