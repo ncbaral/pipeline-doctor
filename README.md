@@ -9,5 +9,6 @@ Pipeline doctor investigates failed test runs  classifies the failure, diagnoses
 - **Cost cap:** USD 1.00 per investigation (`PD_MAX_COST_USD`). A run stops as soon as its recorded cost reaches the cap.
 - The model ID, prompt version and cost are recorded on every run.
 - Running the agent needs `ANTHROPIC_API_KEY` in `.env`.
+- **Free local runs:** `PD_MODEL=google/gemini-3.8-flash` with `GOOGLE_GENERATIVE_AI_API_KEY` uses the Gemini API free tier. Google may use free-tier prompts to improve its products, so use it only on public repos. Its cost is recorded at Google's paid rate, so the cap still applies.
 
-Prices live in `src/agent/cost.ts`. Check them against https://www.anthropic.com/pricing when changing models.
+Prices live in `src/agent/cost.ts`. Check them against https://www.anthropic.com/pricing and https://ai.google.dev/pricing when changing models.

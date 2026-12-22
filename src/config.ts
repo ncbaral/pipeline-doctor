@@ -1,8 +1,18 @@
 import { z } from "zod";
 
+/** The API key Mastra's model router reads for each provider prefix of PD_MODEL. */
+export const PROVIDER_KEYS = {
+  anthropic: "ANTHROPIC_API_KEY",
+  google: "GOOGLE_GENERATIVE_AI_API_KEY",
+} as const;
+
+export type Provider = keyof typeof PROVIDER_KEYS;
+
 const ModelSchema = z.object({
-  ANTHROPIC_API_KEY: z.string().min(1),
-  PD_MODEL: z.string().min(1).default("anthropic/claude-opus-5-5"),
+  PD_MODEL: z
+    .string()
+    .regex(/^(anthropic|google)\/[\w.-]+$/, "must be anthropic/<model> or google/<model>")
+    .default("anthropic/claude-opus-5-5"),
   PD_EFFORT: z.enum(["low", "medium", "high", "xhigh", "max"]).default("medium"),
   PD_MAX_COST_USD: z.coerce.number().positive().default(1),
   PD_PROMPT_VERSION: z.string().min(1).default("v1"),
@@ -44,8 +54,18 @@ function parseEnv<S extends z.ZodType>(schema: S, env: NodeJS.ProcessEnv): z.inf
   return result.data;
 }
 
+export function providerOf(model: string): Provider {
+  const prefix = model.split("/")[0];
+  if (prefix !== "anthropic" && prefix !== "google") throw new Error(`Unknown provider for model ${model}`);
+  return prefix;
+}
+
+/** Model settings, plus a check that the API key for PD_MODEL's provider is set. */
 export function loadModelConfig(env: NodeJS.ProcessEnv = process.env): ModelConfig {
-  return parseEnv(ModelSchema, env);
+  const config = parseEnv(ModelSchema, env);
+  const key = PROVIDER_KEYS[providerOf(config.PD_MODEL)];
+  if (!env[key]) throw new ConfigError([`${key} is missing (set it in .env; ${config.PD_MODEL} needs it)`]);
+  return config;
 }
 
 export function loadGitHubConfig(env: NodeJS.ProcessEnv = process.env): GitHubConfig {
