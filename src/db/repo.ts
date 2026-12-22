@@ -9,6 +9,8 @@ export interface Sql {
 }
 
 export const MAX_FIX_ATTEMPTS = 2;
+/** A run that stays `running` longer than this was interrupted (the run limit is 5 minutes). */
+export const STALE_RUNNING_MINUTES = 10;
 
 export type Source = "webhook" | "reconcile" | "manual" | "eval";
 export type FinalStatus = "dont_fix" | "diagnosed" | "pr_opened" | "fix_not_validated" | "failed" | "cost_capped";
@@ -137,6 +139,31 @@ export function createRepo(sql: Sql) {
         [id, status, costUsd],
       );
       return { investigationId: id, status };
+    },
+
+    /**
+     * Recovers an investigation left `running` by an interrupted run: records the lost attempt
+     * and puts it back in the queue, or marks it failed when both attempts are used. The lost
+     * attempt still counts, so the limit holds. Returns the new status, or null when not stale.
+     */
+    async reclaimStale(id: string, minutes = STALE_RUNNING_MINUTES): Promise<"queued" | "failed" | null> {
+      const { rows } = await sql.query<{ fix_attempts: number; status: "queued" | "failed" }>(
+        `UPDATE investigations
+         SET status = CASE WHEN fix_attempts >= $3 THEN 'failed' ELSE 'queued' END, updated_at = now()
+         WHERE id = $1 AND status = 'running' AND updated_at < now() - make_interval(mins => $2::int)
+         RETURNING fix_attempts, status`,
+        [id, minutes, MAX_FIX_ATTEMPTS],
+      );
+      const row = rows[0];
+      if (!row) return null;
+      if (row.fix_attempts > 0) {
+        await sql.query(
+          `INSERT INTO attempts (investigation_id, n, error) VALUES ($1, $2, 'interrupted: still running after ' || $3 || ' minutes')
+           ON CONFLICT (investigation_id, n) DO NOTHING`,
+          [id, row.fix_attempts, minutes],
+        );
+      }
+      return row.status;
     },
 
     async finish<S extends FinalStatus>(id: string, status: S): Promise<{ investigationId: string; status: S }> {

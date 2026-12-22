@@ -46,7 +46,7 @@ function fakeGitHub() {
   return { octokit: { request } as unknown as GitHubClient, request };
 }
 
-type Step = { toolCall?: { name: string; input: unknown }; contract?: unknown; text?: string; inputTokens?: number };
+type Step = { toolCall?: { name: string; input: unknown }; contract?: unknown; text?: string; inputTokens?: number; delayMs?: number };
 
 /** A scripted model: each doGenerate call plays the next step. */
 function fakeModel(steps: Step[]) {
@@ -54,6 +54,7 @@ function fakeModel(steps: Step[]) {
   return new MastraLanguageModelV2Mock({
     doGenerate: async () => {
       const step = steps[Math.min(i++, steps.length - 1)]!;
+      if (step.delayMs) await new Promise((resolve) => setTimeout(resolve, step.delayMs));
       const usage = { inputTokens: step.inputTokens ?? 10_000, outputTokens: 500, totalTokens: 0 };
       if (step.toolCall) {
         return {
@@ -86,22 +87,32 @@ afterEach(async () => {
   await pglite.close();
 });
 
-async function investigate(steps: Step[], cap = 1) {
+async function investigate(steps: Step[], cap = 1, timeouts?: { totalMs: number; stepMs: number }) {
   const { octokit, request } = fakeGitHub();
   const model = fakeModel(steps);
-  const doctor = createDoctor({ ...config, PD_MAX_COST_USD: cap }, model);
+  const progress: string[] = [];
+  const doctor = createDoctor(
+    { ...config, PD_MAX_COST_USD: cap },
+    { languageModel: model, onProgress: (line) => progress.push(line), timeouts },
+  );
   const inv = await repo.createInvestigation({ repo: "o/r", runId: 99, attempt: 1, headSha: "d365ba5", source: "manual" });
   const run = await createInvestigateWorkflow({ repo, octokit, doctor, config: phase }).createRun();
   const result = await run.start({ inputData: { investigationId: inv.id, owner: "o", repo: "r", runId: 99, attempt: 1 } });
   if (result.status !== "success") throw new Error(`workflow ${result.status}`);
-  return { out: result.result, saved: await repo.getInvestigation(inv.id), request, model };
+  return { out: result.result, saved: await repo.getInvestigation(inv.id), request, model, progress };
 }
 
 describe("investigate workflow (diagnose-only)", () => {
   it("reads a file at the failing commit, then saves a valid diagnosis with its cost", async () => {
-    const { out, saved, request, model } = await investigate([
+    const { out, saved, request, model, progress } = await investigate([
       { toolCall: { name: "readFile", input: { path: "src/cart.ts" } } },
       { contract: diagnosis },
+    ]);
+
+    expect(progress).toEqual([
+      `step 1: waiting for ${OPUS}...`,
+      "step 1: readFile src/cart.ts · USD 0.0500 so far",
+      "step 2: answer (stop) · USD 0.1000 so far",
     ]);
 
     expect(out.status).toBe("diagnosed");
@@ -163,6 +174,15 @@ describe("investigate workflow (diagnose-only)", () => {
     expect(out.reason).toContain("Cost cap of USD 1.00 reached");
     expect(saved?.status).toBe("cost_capped");
     expect(Number(saved?.cost_usd)).toBeCloseTo(1.01, 4);
+  });
+});
+
+describe("run limit", () => {
+  it("ends a hung model call as a failed attempt with the reason", async () => {
+    const { out, saved } = await investigate([{ contract: diagnosis, delayMs: 2_000 }], 1, { totalMs: 200, stepMs: 150 });
+    expect(out.status).toBe("failed");
+    expect(out.reason).toMatch(/time/i);
+    expect(saved?.status).toBe("failed");
   });
 });
 

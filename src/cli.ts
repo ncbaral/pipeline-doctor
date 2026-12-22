@@ -4,7 +4,7 @@ import { createApp, installationOctokit } from "./github/app.js";
 import { buildPrompt, prepareLog } from "./agent/prompt.js";
 import { loadRun } from "./github/runs.js";
 import { migrate } from "./db/migrate.js";
-import { connect, createRepo } from "./db/repo.js";
+import { connect, createRepo, MAX_FIX_ATTEMPTS, STALE_RUNNING_MINUTES } from "./db/repo.js";
 import { createDoctor } from "./agent/doctor.js";
 import { createInvestigateWorkflow } from "./workflow/investigate.js";
 
@@ -99,17 +99,31 @@ async function investigate(): Promise<void> {
       headSha: bundle.headSha,
       source: "manual",
     });
-    if (inv.status !== "queued") {
+    let label = inv.created ? "created" : "resuming queued";
+    if (inv.status === "running") {
+      const reclaimed = await db.reclaimStale(inv.id);
+      if (!reclaimed) {
+        console.log(`exists: ${inv.id} (running for less than ${STALE_RUNNING_MINUTES} minutes; another run may be active)`);
+        return;
+      }
+      if (reclaimed === "failed") {
+        console.log(`exists: ${inv.id} (failed: the interrupted run used the last of ${MAX_FIX_ATTEMPTS} attempts)`);
+        return;
+      }
+      label = "recovered interrupted run";
+    } else if (inv.status !== "queued") {
       console.log(`exists: ${inv.id} (${inv.status})`);
       return;
     }
-    console.error(`${inv.created ? "created" : "resuming queued"}: ${inv.id}, diagnosing with ${modelConfig.PD_MODEL}...`);
+    console.error(`${label}: ${inv.id}, diagnosing with ${modelConfig.PD_MODEL}...`);
 
-    const workflow = createInvestigateWorkflow({ repo: db, octokit, doctor: createDoctor(modelConfig), config: modelConfig });
+    const doctor = createDoctor(modelConfig, { onProgress: (line) => console.error(`  ${line}`) });
+    const workflow = createInvestigateWorkflow({ repo: db, octokit, doctor, config: modelConfig });
     const run = await workflow.createRun();
     const result = await run.start({
       inputData: { investigationId: inv.id, owner, repo, runId, attempt: bundle.attempt },
     });
+
     if (result.status !== "success") {
       throw new Error(`Workflow ${result.status}: ${"error" in result ? String(result.error) : ""}`);
     }
