@@ -29,6 +29,10 @@ If unsure, choose dont_fix with confidence low.`.trim();
 
 export const MAX_STEPS = 12;
 export const MAX_OUTPUT_TOKENS = 16_000;
+/** Wall-clock budget for one diagnosis, across every step, tool call and retry. */
+export const RUN_TIMEOUT_MS = 5 * 60_000;
+/** Budget for a single model call. */
+export const STEP_TIMEOUT_MS = 2 * 60_000;
 
 type AgentModel = ConstructorParameters<typeof Agent>[0]["model"];
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
@@ -60,7 +64,33 @@ export function effortOptions(model: string, effort: ModelConfig["PD_EFFORT"]): 
  * Builds the read-only diagnosis agent. `languageModel` replaces the model in tests;
  * cost is always priced as config.PD_MODEL.
  */
-export function createDoctor(config: DoctorConfig, languageModel?: AgentModel): Doctor {
+export interface DoctorOptions {
+  /** Replaces the model in tests. */
+  languageModel?: AgentModel;
+  /** Receives one line per step, so a slow run is visible. */
+  onProgress?: (line: string) => void;
+  timeouts?: { totalMs: number; stepMs: number };
+}
+
+/** One readable line for a finished step: its tool calls and the cost so far. */
+export function describeStep(
+  n: number,
+  toolCalls: { toolName: string; input?: unknown }[],
+  finishReason: string | undefined,
+  costUsd: number,
+): string {
+  const calls = toolCalls.map(({ toolName, input }) => {
+    const arg = (input as { path?: string; prefix?: string } | undefined) ?? {};
+    const target = arg.path ?? arg.prefix;
+    return target ? `${toolName} ${target}` : toolName;
+  });
+  const what = calls.length ? calls.join(", ") : `answer (${finishReason ?? "unknown"})`;
+  return `step ${n}: ${what} · USD ${costUsd.toFixed(4)} so far`;
+}
+
+export function createDoctor(config: DoctorConfig, options: DoctorOptions = {}): Doctor {
+  const { languageModel, onProgress = () => {} } = options;
+  const timeouts = options.timeouts ?? { totalMs: RUN_TIMEOUT_MS, stepMs: STEP_TIMEOUT_MS };
   const agent = new Agent({
     id: "pipeline-doctor",
     name: "Pipeline Doctor",
@@ -76,6 +106,8 @@ export function createDoctor(config: DoctorConfig, languageModel?: AgentModel): 
       const meter = new CostMeter(config.PD_MODEL, config.PD_MAX_COST_USD);
       const usage: Usage = { inputTokens: 0, outputTokens: 0 };
       const model = config.PD_MODEL;
+      let steps = 0;
+      onProgress(`step 1: waiting for ${model}...`);
 
       try {
         const result = await agent.generate(prompt, {
@@ -86,8 +118,11 @@ export function createDoctor(config: DoctorConfig, languageModel?: AgentModel): 
             usage.inputTokens += step.usage.inputTokens ?? 0;
             usage.outputTokens += step.usage.outputTokens ?? 0;
             meter.add(step.usage);
+            steps += 1;
+            const calls = (step.toolCalls ?? []).map((c) => ({ toolName: c.payload.toolName, input: c.payload.args }));
+            onProgress(describeStep(steps, calls, step.finishReason, meter.total));
           },
-          modelSettings: { maxOutputTokens: MAX_OUTPUT_TOKENS },
+          modelSettings: { maxOutputTokens: MAX_OUTPUT_TOKENS, timeout: timeouts },
           providerOptions: effortOptions(config.PD_MODEL, config.PD_EFFORT),
           structuredOutput: { schema: RepairContract },
         });

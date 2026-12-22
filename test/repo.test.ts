@@ -150,3 +150,44 @@ describe("saveContract, failAttempt and finish", () => {
     await expect(repo.failAttempt(id, 3, "x")).rejects.toThrow();
   });
 });
+
+describe("reclaimStale", () => {
+  async function ageRow(id: string, minutes: number) {
+    await sql.query("UPDATE investigations SET updated_at = now() - make_interval(mins => $2::int) WHERE id = $1", [id, minutes]);
+  }
+
+  it("leaves a recently started run alone", async () => {
+    const { id } = await repo.createInvestigation(run);
+    await repo.startFixAttempt(id);
+    expect(await repo.reclaimStale(id)).toBeNull();
+    expect((await repo.getInvestigation(id))?.status).toBe("running");
+  });
+
+  it("requeues a stale run, records the lost attempt and keeps it counted", async () => {
+    const { id } = await repo.createInvestigation(run);
+    await repo.startFixAttempt(id);
+    await ageRow(id, 11);
+
+    expect(await repo.reclaimStale(id)).toBe("queued");
+    const { rows } = await sql.query<{ n: number; error: string }>("SELECT n, error FROM attempts WHERE investigation_id = $1", [id]);
+    expect(rows).toEqual([{ n: 1, error: "interrupted: still running after 10 minutes" }]);
+
+    expect(await repo.startFixAttempt(id)).toBe(2);
+    await expect(repo.startFixAttempt(id)).rejects.toBeInstanceOf(AttemptLimitError);
+  });
+
+  it("marks a stale run failed when it used the last attempt", async () => {
+    const { id } = await repo.createInvestigation(run);
+    await repo.startFixAttempt(id);
+    await repo.startFixAttempt(id);
+    await ageRow(id, 11);
+    expect(await repo.reclaimStale(id)).toBe("failed");
+    expect((await repo.getInvestigation(id))?.status).toBe("failed");
+  });
+
+  it("ignores a row that is not running", async () => {
+    const { id } = await repo.createInvestigation(run);
+    await ageRow(id, 60);
+    expect(await repo.reclaimStale(id)).toBeNull();
+  });
+});
