@@ -1,8 +1,8 @@
 import { PGlite } from "@electric-sql/pglite";
-import { MastraLanguageModelV2Mock } from "@mastra/core/test-utils/llm-mock";
+import { MastraLanguageModelV2Mock, simulateReadableStream } from "@mastra/core/test-utils/llm-mock";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepairContract } from "../src/agent/contract.js";
-import { createDoctor, effortOptions } from "../src/agent/doctor.js";
+import { createDoctor, effortOptions, structuredOutputFor } from "../src/agent/doctor.js";
 import { migrate } from "../src/db/migrate.js";
 import { createRepo, type Repo } from "../src/db/repo.js";
 import type { GitHubClient } from "../src/github/app.js";
@@ -48,10 +48,26 @@ function fakeGitHub() {
 
 type Step = { toolCall?: { name: string; input: unknown }; contract?: unknown; text?: string; inputTokens?: number; delayMs?: number };
 
-/** A scripted model: each doGenerate call plays the next step. */
+/** A scripted model: each call plays the next step. Streaming calls (the structuring pass) get text. */
 function fakeModel(steps: Step[]) {
   let i = 0;
   return new MastraLanguageModelV2Mock({
+    doStream: async () => {
+      const step = steps[Math.min(i++, steps.length - 1)]!;
+      const text = step.text ?? JSON.stringify(step.contract);
+      const usage = { inputTokens: 1_000, outputTokens: 100, totalTokens: 0 };
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            { type: "stream-start", warnings: [] },
+            { type: "text-start", id: "1" },
+            { type: "text-delta", id: "1", delta: text },
+            { type: "text-end", id: "1" },
+            { type: "finish", finishReason: "stop", usage },
+          ],
+        }),
+      };
+    },
     doGenerate: async () => {
       const step = steps[Math.min(i++, steps.length - 1)]!;
       if (step.delayMs) await new Promise((resolve) => setTimeout(resolve, step.delayMs));
@@ -186,7 +202,43 @@ describe("run limit", () => {
   });
 });
 
+describe("OpenRouter two-pass answer", () => {
+  const NEMOTRON = "openrouter/nvidia/nemotron-3.5-super-vl:free";
+
+  it("uses a separate structuring pass only for OpenRouter models", () => {
+    expect(structuredOutputFor(OPUS)).not.toHaveProperty("model");
+    expect(structuredOutputFor("google/gemini-3.8-flash")).not.toHaveProperty("model");
+    expect(structuredOutputFor(NEMOTRON)).toHaveProperty("model", NEMOTRON);
+  });
+
+  it("lets the agent use tools in plain text, then writes the contract", async () => {
+    const { octokit, request } = fakeGitHub();
+    const model = fakeModel([
+      { toolCall: { name: "readFile", input: { path: "src/cart.ts" } } },
+      { text: "The loop bound in src/cart.ts line 27 is off by one." },
+      { contract: diagnosis },
+    ]);
+    const doctor = createDoctor({ ...config, PD_MODEL: NEMOTRON }, { languageModel: model });
+    const inv = await repo.createInvestigation({ repo: "o/r", runId: 99, attempt: 1, headSha: "d365ba5", source: "manual" });
+    const run = await createInvestigateWorkflow({ repo, octokit, doctor, config: phase }).createRun();
+    const result = await run.start({ inputData: { investigationId: inv.id, owner: "o", repo: "r", runId: 99, attempt: 1 } });
+
+    expect(result.status).toBe("success");
+    if (result.status !== "success") return;
+    expect(result.result).toMatchObject({ status: "diagnosed", costUsd: 0 });
+    expect(request).toHaveBeenCalledWith(expect.stringContaining("/contents/"), expect.objectContaining({ path: "src/cart.ts" }));
+    // The agent's own steps are plain text; only the structuring pass asks for JSON.
+    expect(model.doGenerateCalls[0]?.responseFormat?.type ?? "text").toBe("text");
+    const structuring = model.doStreamCalls.at(-1) ?? model.doGenerateCalls.at(-1);
+    expect(structuring?.responseFormat?.type).toBe("json");
+  });
+});
+
 describe("effortOptions", () => {
+  it("sends nothing to OpenRouter models", () => {
+    expect(effortOptions("openrouter/nvidia/nemotron-3.5-super-vl:free", "high")).toEqual({});
+  });
+
   it("sends effort to Anthropic and a thinking level to Gemini", () => {
     expect(effortOptions(OPUS, "high")).toEqual({ anthropic: { effort: "high" } });
     expect(effortOptions("google/gemini-3.8-flash", "medium")).toEqual({ google: { thinkingConfig: { thinkingLevel: "medium" } } });

@@ -42,3 +42,10 @@ describe("Gemini pricing", () => {
     expect(cost).toBeCloseTo(1.5 + 0.75, 6);
   });
 });
+
+describe("OpenRouter free pricing", () => {
+  it("prices the listed free model at zero and still refuses unlisted ones", () => {
+    expect(stepCostUsd(PRICES["openrouter/nvidia/nemotron-3.5-super-vl:free"]!, { inputTokens: 1_000_000, outputTokens: 1_000_000 })).toBe(0);
+    expect(() => new CostMeter("openrouter/z-ai/glm-5.3:free", 1)).toThrow("No price for model");
+  });
+});

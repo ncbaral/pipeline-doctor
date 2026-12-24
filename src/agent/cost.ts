@@ -2,6 +2,7 @@
  * USD per million tokens. Check https://www.anthropic.com/pricing and https://ai.google.dev/pricing
  * before changing. Gemini is priced at its paid rate from 2027-01-01 even when run on the free tier,
  * so the cap still holds and costs stay comparable; Gemini charges no extra for cache writes.
+ * OpenRouter `:free` models are listed at zero, one by one, so an unlisted model is still refused.
  */
 export interface Price {
   input: number;
@@ -14,6 +15,8 @@ export const PRICES: Record<string, Price> = {
   "anthropic/claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
   "anthropic/claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   "google/gemini-3.8-flash": { input: 1.5, output: 7.5, cacheRead: 0.15, cacheWrite: 1.5 },
+  // Free on OpenRouter: the cap never trips, so the step and time limits bound these runs.
+  "openrouter/nvidia/nemotron-3.5-super-vl:free": { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 };
 
 /** Token usage for one model step. inputTokens includes cached tokens. */
