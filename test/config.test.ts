@@ -23,8 +23,18 @@ describe("loadModelConfig", () => {
     expect(loadModelConfig({ ...env, GOOGLE_GENERATIVE_AI_API_KEY: "g" }).PD_MODEL).toBe("google/gemini-3.8-flash");
   });
 
+  it("requires the OpenRouter key for an OpenRouter model", () => {
+    const env = { PD_MODEL: "openrouter/nvidia/nemotron-3.5-super-vl:free" };
+    expect(() => loadModelConfig(env)).toThrow("OPENROUTER_API_KEY is missing");
+    expect(loadModelConfig({ ...env, OPENROUTER_API_KEY: "o" }).PD_MODEL).toBe(env.PD_MODEL);
+  });
+
+  it("rejects an OpenRouter model without a vendor", () => {
+    expect(() => loadModelConfig({ PD_MODEL: "openrouter/free", OPENROUTER_API_KEY: "o" })).toThrow(/openrouter\/<vendor>/);
+  });
+
   it("rejects a provider it has no key for", () => {
-    expect(() => loadModelConfig({ PD_MODEL: "openai/gpt-x", OPENAI_API_KEY: "k" })).toThrow(/anthropic\/<model> or google/);
+    expect(() => loadModelConfig({ PD_MODEL: "openai/gpt-x", OPENAI_API_KEY: "k" })).toThrow(/anthropic\/<model>, google\/<model>/);
   });
 });
 

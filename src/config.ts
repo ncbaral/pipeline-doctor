@@ -4,6 +4,7 @@ import { z } from "zod";
 export const PROVIDER_KEYS = {
   anthropic: "ANTHROPIC_API_KEY",
   google: "GOOGLE_GENERATIVE_AI_API_KEY",
+  openrouter: "OPENROUTER_API_KEY",
 } as const;
 
 export type Provider = keyof typeof PROVIDER_KEYS;
@@ -11,7 +12,10 @@ export type Provider = keyof typeof PROVIDER_KEYS;
 const ModelSchema = z.object({
   PD_MODEL: z
     .string()
-    .regex(/^(anthropic|google)\/[\w.-]+$/, "must be anthropic/<model> or google/<model>")
+    .regex(
+      /^((anthropic|google)\/[\w.-]+|openrouter\/[\w.-]+\/[\w.-]+(:free)?)$/,
+      "must be anthropic/<model>, google/<model> or openrouter/<vendor>/<model>",
+    )
     .default("anthropic/claude-opus-5-5"),
   PD_EFFORT: z.enum(["low", "medium", "high", "xhigh", "max"]).default("medium"),
   PD_MAX_COST_USD: z.coerce.number().positive().default(1),
@@ -56,8 +60,8 @@ function parseEnv<S extends z.ZodType>(schema: S, env: NodeJS.ProcessEnv): z.inf
 
 export function providerOf(model: string): Provider {
   const prefix = model.split("/")[0];
-  if (prefix !== "anthropic" && prefix !== "google") throw new Error(`Unknown provider for model ${model}`);
-  return prefix;
+  if (prefix === "anthropic" || prefix === "google" || prefix === "openrouter") return prefix;
+  throw new Error(`Unknown provider for model ${model}`);
 }
 
 /** Model settings, plus a check that the API key for PD_MODEL's provider is set. */

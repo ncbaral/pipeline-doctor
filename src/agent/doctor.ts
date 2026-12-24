@@ -1,4 +1,5 @@
 import { Agent } from "@mastra/core/agent";
+import type { MastraModelConfig } from "@mastra/core/llm";
 import { RequestContext } from "@mastra/core/request-context";
 import { providerOf, type ModelConfig } from "../config.js";
 import { RepairContract } from "./contract.js";
@@ -34,7 +35,6 @@ export const RUN_TIMEOUT_MS = 5 * 60_000;
 /** Budget for a single model call. */
 export const STEP_TIMEOUT_MS = 2 * 60_000;
 
-type AgentModel = ConstructorParameters<typeof Agent>[0]["model"];
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
 export interface Usage {
@@ -54,9 +54,11 @@ type DoctorConfig = Pick<ModelConfig, "PD_MODEL" | "PD_EFFORT" | "PD_MAX_COST_US
 
 /** PD_EFFORT as each provider spells it. Gemini's highest thinking level is xhigh. */
 export function effortOptions(model: string, effort: ModelConfig["PD_EFFORT"]): Record<string, { [key: string]: Json }> {
-  if (providerOf(model) === "google") {
+  const provider = providerOf(model);
+  if (provider === "google") {
     return { google: { thinkingConfig: { thinkingLevel: effort === "max" ? "xhigh" : effort } } };
   }
+  if (provider === "openrouter") return {};
   return { anthropic: { effort } };
 }
 
@@ -64,9 +66,19 @@ export function effortOptions(model: string, effort: ModelConfig["PD_EFFORT"]): 
  * Builds the read-only diagnosis agent. `languageModel` replaces the model in tests;
  * cost is always priced as config.PD_MODEL.
  */
+/**
+ * OpenRouter models get a separate structuring pass: the agent works with tools in plain text,
+ * then the same model writes the contract. With the schema on every request, smaller models
+ * skip the tools and answer at once. Anthropic and Gemini keep the native single pass.
+ */
+export function structuredOutputFor(model: string, languageModel?: MastraModelConfig) {
+  if (providerOf(model) !== "openrouter") return { schema: RepairContract };
+  return { schema: RepairContract, model: languageModel ?? model };
+}
+
 export interface DoctorOptions {
   /** Replaces the model in tests. */
-  languageModel?: AgentModel;
+  languageModel?: MastraModelConfig;
   /** Receives one line per step, so a slow run is visible. */
   onProgress?: (line: string) => void;
   timeouts?: { totalMs: number; stepMs: number };
@@ -124,7 +136,7 @@ export function createDoctor(config: DoctorConfig, options: DoctorOptions = {}):
           },
           modelSettings: { maxOutputTokens: MAX_OUTPUT_TOKENS, timeout: timeouts },
           providerOptions: effortOptions(config.PD_MODEL, config.PD_EFFORT),
-          structuredOutput: { schema: RepairContract },
+          structuredOutput: structuredOutputFor(config.PD_MODEL, languageModel),
         });
         if (!result.object) {
           throw new Error(`No contract returned (finish reason: ${result.finishReason ?? "unknown"})`);
