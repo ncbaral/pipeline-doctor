@@ -166,6 +166,30 @@ export function createRepo(sql: Sql) {
       return row.status;
     },
 
+    /** The most recent attempt for an investigation, with its contract if one was saved. */
+    async getLatestAttempt(id: string): Promise<{ n: number; contract: RepairContract | null; error: string | null } | null> {
+      const { rows } = await sql.query<{ n: number; contract: RepairContract | null; error: string | null }>(
+        "SELECT n, contract, error FROM attempts WHERE investigation_id = $1 ORDER BY n DESC LIMIT 1",
+        [id],
+      );
+      return rows[0] ?? null;
+    },
+
+    async saveEvalRun(run: {
+      id: string;
+      model: string;
+      promptVersion: string;
+      gitSha: string;
+      scores: unknown;
+      acceptance: unknown;
+    }): Promise<void> {
+      await sql.query(
+        `INSERT INTO eval_runs (id, model, prompt_version, git_sha, scores, acceptance)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [run.id, run.model, run.promptVersion, run.gitSha, JSON.stringify(run.scores), JSON.stringify(run.acceptance)],
+      );
+    },
+
     async finish<S extends FinalStatus>(id: string, status: S): Promise<{ investigationId: string; status: S }> {
       await sql.query("UPDATE investigations SET status = $2, updated_at = now() WHERE id = $1", [id, status]);
       return { investigationId: id, status };

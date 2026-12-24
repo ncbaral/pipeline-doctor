@@ -14,3 +14,12 @@ Pipeline doctor investigates failed test runs  classifies the failure, diagnoses
 - **Free OpenRouter model:** `PD_MODEL=openrouter/nvidia/nemotron-3.5-super-vl:free` with `OPENROUTER_API_KEY` (free key, about 50 requests a day). The agent uses tools first, then a second pass writes the contract. It costs $0, so the cost cap does not apply; the step and time limits do. The model's host may log prompts, so use it only on public repos.
 
 Prices live in `src/agent/cost.ts`. Check them against https://www.anthropic.com/pricing and https://ai.google.dev/pricing when changing models.
+
+## Eval
+
+`npm run pd eval` runs every benchmark case in `eval/cases.json` through the same workflow as `pd investigate`, scores the saved contracts against `eval/answers.json`, and writes `eval/results/<time>-<model>-<prompt>.json` and `.md` plus an `eval_runs` row.
+
+- Without `--fresh`, cases that already have a result are rescored for free. With `--fresh`, every case is diagnosed again in a new `eval:<id>:owner/repo` namespace.
+- `--cases case-01,case-08` runs a subset (useful on rate-limited free models).
+- Scores: classification; root cause (evidence cites the answer's file within ±3 lines, and the diagnosis or explanation names a keyword) for code bugs; decision is reported but not counted while diagnose-only.
+- The answer key is read only by the scorer, after the agent has finished. It is never sent to the agent.
