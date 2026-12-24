@@ -122,7 +122,11 @@ async function evalCommand(): Promise<void> {
   const fresh = args.includes("--fresh");
   const casesAt = args.indexOf("--cases");
   const only = casesAt >= 0 ? (args[casesAt + 1] ?? "").split(",").filter(Boolean) : undefined;
-  if (casesAt >= 0 && !only?.length) throw new UsageError("Usage: pd eval [--fresh] [--cases case-01,case-08]");
+  const usage = "Usage: npm run pd -- eval [--fresh] [--cases case-01,case-08]";
+  if (casesAt >= 0 && !only?.length) throw new UsageError(usage);
+  // npm swallows flags given before a bare `--`, which would silently turn a subset into a full run.
+  const stray = args.filter((a, i) => a !== "--fresh" && a !== "--cases" && !(casesAt >= 0 && i === casesAt + 1));
+  if (stray.length) throw new UsageError(`Unexpected argument(s): ${stray.join(" ")}. ${usage}`);
 
   const modelConfig = requireDiagnoseOnly(loadModelConfig());
   const { PD_TARGET_REPO } = loadGitHubConfig();
