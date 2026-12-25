@@ -7,6 +7,7 @@ import { migrate } from "./db/migrate.js";
 import { connect, createRepo } from "./db/repo.js";
 import { createDoctor } from "./agent/doctor.js";
 import { investigateRun } from "./workflow/run.js";
+import { pollAwaitingCi } from "./jobs/poll-ci.js";
 import { runEval, writeResults } from "../eval/harness.js";
 
 loadDotenv({ quiet: true });
@@ -149,6 +150,31 @@ async function evalCommand(): Promise<void> {
   });
 }
 
+const POLL_INTERVAL_MS = 30_000;
+
+async function poll(): Promise<void> {
+  const args = process.argv.slice(3);
+  const watch = args.includes("--watch");
+  const stray = args.filter((a) => a !== "--watch");
+  if (stray.length) throw new UsageError(`Unexpected argument(s): ${stray.join(" ")}. Usage: npm run pd -- poll [--watch]`);
+  const modelConfig = loadModelConfig();
+  if (modelConfig.PD_PHASE !== "repair") throw new UsageError("pd poll needs PD_PHASE=repair, because a retry pushes a new repair branch.");
+  const octokit = await installationOctokit();
+
+  await withDb(async (sql) => {
+    const db = createRepo(sql);
+    const doctor = createDoctor(modelConfig, { onProgress: (line) => console.error(`  ${line}`) });
+    for (;;) {
+      const lines = await pollAwaitingCi({ repo: db, octokit, doctor, config: modelConfig });
+      if (lines.length === 0) console.log("nothing is awaiting CI");
+      for (const l of lines) console.log(`${l.result}: ${l.id} ${l.branch ?? "-"} · ${l.detail}`);
+      const pending = lines.some((l) => l.result === "waiting" || l.result === "running" || l.result === "retried");
+      if (!watch || !pending) return;
+      await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+    }
+  });
+}
+
 const commands: Record<string, () => Promise<void>> = {
   whoami,
   run,
@@ -156,6 +182,7 @@ const commands: Record<string, () => Promise<void>> = {
   migrate: migrateCommand,
   investigate,
   eval: evalCommand,
+  poll,
 };
 
 async function main(): Promise<void> {

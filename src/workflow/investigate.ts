@@ -1,8 +1,8 @@
 import { createStep, createWorkflow } from "@mastra/core/workflows";
 import { z } from "zod";
-import { contractViolation } from "../agent/contract.js";
+import { contractViolation, Edit } from "../agent/contract.js";
 import type { Doctor } from "../agent/doctor.js";
-import { buildPrompt, prepareLog } from "../agent/prompt.js";
+import { buildPrompt, prepareLog, type RetryContext } from "../agent/prompt.js";
 import type { ModelConfig } from "../config.js";
 import type { Repo } from "../db/repo.js";
 import type { GitHubClient } from "../github/app.js";
@@ -22,6 +22,8 @@ export const InvestigateInput = z.object({
   repo: z.string(),
   runId: z.number().int(),
   attempt: z.number().int().positive(),
+  /** Set by the CI poller: the repair branch's failed CI run and the edits it tested. */
+  retry: z.object({ ciRunId: z.number().int(), previousEdits: z.array(Edit) }).optional(),
 });
 
 const Prepared = InvestigateInput.extend({ sha: z.string(), prompt: z.string() });
@@ -46,7 +48,12 @@ export function createInvestigateWorkflow(deps: InvestigateDeps) {
     outputSchema: Prepared,
     execute: async ({ inputData }) => {
       const run = await loadRun(deps.octokit, inputData.owner, inputData.repo, inputData.runId, inputData.attempt);
-      const prompt = buildPrompt(run, prepareLog(run), { allowPatch });
+      let retry: RetryContext | undefined;
+      if (inputData.retry) {
+        const ci = await loadRun(deps.octokit, inputData.owner, inputData.repo, inputData.retry.ciRunId);
+        retry = { edits: inputData.retry.previousEdits, log: prepareLog(ci) };
+      }
+      const prompt = buildPrompt(run, prepareLog(run), { allowPatch, retry });
       return { ...inputData, sha: run.headSha, prompt };
     },
   });
