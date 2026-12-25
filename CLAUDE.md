@@ -33,6 +33,7 @@ Run all three checks before opening a PR.
 
 - The target repo is `ncbaral/pipeline-doctor-sample`. Its `case-*` branches are benchmark fixtures: never change, rebase, merge or delete them.
 - The answer key (`eval/answers.json`) lives only in this repo. Never put hints about the cases in the sample repo: no comments, docs, commit messages or branch names that describe a bug.
+- Exception: an agent-opened PR's body may hold its diagnosis, evidence and diff. Its title stays neutral (`Pipeline Doctor repair: run <id>, attempt <n>`). Never merge agent PRs into `case-*` branches.
 - The answer key is never sent to the agent.
 
 ## Never commit

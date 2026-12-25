@@ -21,7 +21,7 @@ With `PD_PHASE=repair`, a `fix` contract gives its change as find-and-replace `e
 
 - The writer only creates branches whose names match that pattern. It never moves, force-pushes or deletes a branch, so an existing branch makes the attempt fail.
 - Commit messages are neutral (`Pipeline Doctor repair: run <runId>, attempt <n>`) and don't describe the bug.
-- `npm run pd -- poll` (with `PD_PHASE=repair`) checks CI on each `awaiting_ci` repair branch. A pass is recorded. A failed first attempt is retried with the new CI log on a fresh `-2` branch built on the original commit. A failed second attempt, or no CI run within 30 minutes, ends as `fix_not_validated`. Add `--watch` to repeat every 30 seconds until nothing is pending.
+- `npm run pd -- poll` (with `PD_PHASE=repair`) checks CI on each `awaiting_ci` repair branch. A pass opens a PR from the repair branch into the branch the failed run ran on, titled `Pipeline Doctor repair: run <runId>, attempt <n>`, with the diagnosis, evidence, diff, CI links, model, prompt version and cost in the body (`src/github/pr-body.ts`), and ends as `pr_opened`. Nothing is ever merged. A failed first attempt is retried with the new CI log on a fresh `-2` branch built on the original commit. A failed second attempt, or no CI run within 30 minutes, ends as `fix_not_validated`. Add `--watch` to repeat every 30 seconds until nothing is pending.
 - `test/writer.test.ts` fails if any code in `src/` makes a GitHub write call other than the writer's three create calls.
 
 ## Eval

@@ -32,6 +32,10 @@ type CiRun = { id: number; status: string; conclusion?: string | null };
 function fakeGitHub(opts: { cartMode?: string; refStatus?: number; files?: Record<string, string>; ciRuns?: CiRun[][] } = {}) {
   const request = vi.fn(async (route: string, params: Record<string, unknown>) => {
     if (route === "GET /repos/{owner}/{repo}/actions/runs") return { data: { workflow_runs: opts.ciRuns?.shift() ?? [] } };
+    if (route === "GET /repos/{owner}/{repo}/compare/{basehead}") {
+      return { data: { files: [{ filename: "src/cart.ts", patch: "@@ -1 +1 @@\n-export function total() {}\n+export function total() { return 0; }" }] } };
+    }
+    if (route === "POST /repos/{owner}/{repo}/pulls") return { data: { html_url: "https://github.com/o/r/pull/7", number: 7 } };
     if (route === "GET /repos/{owner}/{repo}/git/trees/{tree_sha}") {
       return {
         data: {
@@ -384,18 +388,18 @@ describe("CI poller", () => {
   const refsCreated = (request: ReturnType<typeof fakeGitHub>["request"]) =>
     request.mock.calls.filter((c) => c[0] === "POST /repos/{owner}/{repo}/git/refs").map((c) => c[1].ref);
 
-  it("records a passed CI run and leaves the PR to Step 5.5", async () => {
+  it("opens a PR into the run's branch when CI passes", async () => {
     const t = await pushed([[{ id: 500, status: "completed", conclusion: "success" }]]);
     expect(await t.poll()).toEqual([
       {
         id: t.id,
         branch: "pipeline-doctor/99-1",
-        result: "passed",
-        detail: "CI run 500 passed; the PR comes in Step 5.5",
+        result: "pr_opened",
+        detail: "CI run 500 passed; opened https://github.com/o/r/pull/7",
       },
     ]);
     expect(await t.attempts()).toEqual([{ n: 1, repair_sha: "c0ffee1", ci_run_id: "500", ci_conclusion: "success" }]);
-    expect((await repo.getInvestigation(t.id))?.status).toBe("awaiting_ci");
+    expect(await repo.getInvestigation(t.id)).toMatchObject({ status: "pr_opened", pr_url: "https://github.com/o/r/pull/7" });
     expect(t.request).toHaveBeenCalledWith("GET /repos/{owner}/{repo}/actions/runs", {
       owner: "o",
       repo: "r",
@@ -404,11 +408,30 @@ describe("CI poller", () => {
       event: "push",
       per_page: 10,
     });
+    expect(t.request).toHaveBeenCalledWith("GET /repos/{owner}/{repo}/compare/{basehead}", {
+      owner: "o",
+      repo: "r",
+      basehead: "d365ba5...c0ffee1",
+    });
+    const prCall = t.request.mock.calls.find((c) => c[0] === "POST /repos/{owner}/{repo}/pulls");
+    expect(prCall?.[1]).toMatchObject({
+      head: "pipeline-doctor/99-1",
+      base: "case-01",
+      title: "Pipeline Doctor repair: run 99, attempt 1",
+    });
+    expect(prCall?.[1].body).toContain("https://github.com/o/r/actions/runs/500 (passed)");
+    expect(prCall?.[1].body).toContain("+export function total() { return 0; }");
 
-    // A second pass doesn't ask GitHub again.
-    const calls = t.request.mock.calls.length;
-    expect((await t.poll())[0]?.result).toBe("passed");
-    expect(t.request.mock.calls.length).toBe(calls);
+    // Done: nothing is left awaiting CI.
+    expect(await t.poll()).toEqual([]);
+  });
+
+  it("opens the PR for a pass recorded before PRs existed", async () => {
+    const t = await pushed([]);
+    const n = (await repo.getInvestigation(t.id))!.fix_attempts;
+    await repo.recordCi(t.id, n, { runId: 500, conclusion: "success" });
+    expect((await t.poll())[0]).toMatchObject({ result: "pr_opened" });
+    expect(t.request.mock.calls.map((c) => c[0])).not.toContain("GET /repos/{owner}/{repo}/actions/runs");
   });
 
   it("waits while CI is running", async () => {
