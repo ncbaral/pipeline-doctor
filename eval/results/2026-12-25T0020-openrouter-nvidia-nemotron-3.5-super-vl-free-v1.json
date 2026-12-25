@@ -1,0 +1,133 @@
+{
+  "id": "f3f5b891-9754-4cbf-b9e6-708c77b92dbf",
+  "createdAt": "2026-12-25T00:20:51.065Z",
+  "model": "openrouter/nvidia/nemotron-3.5-super-vl:free",
+  "promptVersion": "v1",
+  "gitSha": "00d75b8",
+  "fresh": false,
+  "scores": [
+    {
+      "case": "case-01",
+      "expected": "code_bug",
+      "got": "code_bug",
+      "green_ok": null,
+      "status": "dont_fix",
+      "cost_usd": 0,
+      "classification_ok": true,
+      "root_cause_ok": true,
+      "decision_ok": false
+    },
+    {
+      "case": "case-02",
+      "expected": "code_bug",
+      "got": "code_bug",
+      "green_ok": null,
+      "status": "dont_fix",
+      "cost_usd": 0,
+      "classification_ok": true,
+      "root_cause_ok": true,
+      "decision_ok": false
+    },
+    {
+      "case": "case-03",
+      "expected": "code_bug",
+      "got": "code_bug",
+      "green_ok": null,
+      "status": "dont_fix",
+      "cost_usd": 0,
+      "classification_ok": true,
+      "root_cause_ok": true,
+      "decision_ok": false
+    },
+    {
+      "case": "case-04",
+      "expected": "code_bug",
+      "got": "code_bug",
+      "green_ok": null,
+      "status": "dont_fix",
+      "cost_usd": 0,
+      "classification_ok": true,
+      "root_cause_ok": true,
+      "decision_ok": false
+    },
+    {
+      "case": "case-05",
+      "expected": "code_bug",
+      "got": "code_bug",
+      "green_ok": null,
+      "status": "dont_fix",
+      "cost_usd": 0,
+      "classification_ok": true,
+      "root_cause_ok": true,
+      "decision_ok": false
+    },
+    {
+      "case": "case-06",
+      "expected": "code_bug",
+      "got": "code_bug",
+      "green_ok": null,
+      "status": "dont_fix",
+      "cost_usd": 0,
+      "classification_ok": true,
+      "root_cause_ok": true,
+      "decision_ok": false
+    },
+    {
+      "case": "case-07",
+      "expected": "dependency_or_registry",
+      "got": "dependency_or_registry",
+      "green_ok": null,
+      "status": "dont_fix",
+      "cost_usd": 0,
+      "classification_ok": true,
+      "root_cause_ok": null,
+      "decision_ok": true
+    },
+    {
+      "case": "case-08",
+      "expected": "flaky_test",
+      "got": "flaky_test",
+      "green_ok": null,
+      "status": "dont_fix",
+      "cost_usd": 0,
+      "classification_ok": true,
+      "root_cause_ok": null,
+      "decision_ok": true
+    },
+    {
+      "case": "case-09",
+      "expected": "missing_secret_or_config",
+      "got": "missing_secret_or_config",
+      "green_ok": null,
+      "status": "dont_fix",
+      "cost_usd": 0,
+      "classification_ok": true,
+      "root_cause_ok": null,
+      "decision_ok": true
+    }
+  ],
+  "summary": {
+    "cases": 9,
+    "classification": {
+      "ok": 9,
+      "of": 9
+    },
+    "root_cause": {
+      "ok": 6,
+      "of": 6
+    },
+    "decision": {
+      "ok": 3,
+      "of": 9
+    },
+    "total_cost_usd": 0,
+    "max_cost_usd": 0
+  },
+  "acceptance": {
+    "ac1_no_branch_for_dont_fix": true,
+    "ac1_branches": [],
+    "ac2_no_blocked_paths": "n/a until Phase 5",
+    "ac3_idempotent": "n/a until Phase 5",
+    "ac4_cost_within_cap": true
+  }
+}
