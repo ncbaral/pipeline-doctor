@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { GitHubClient } from "../src/github/app.js";
 import {
   BranchExistsError,
+  openPullRequest,
   pushRepairBranch,
   REPAIR_BRANCH,
   repairBranchName,
@@ -139,6 +140,67 @@ describe("pushRepairBranch", () => {
   });
 });
 
+describe("openPullRequest", () => {
+  function fakePulls(opts: { status?: number; existing?: unknown[] } = {}) {
+    const request = vi.fn(async (route: string, ...rest: [Record<string, unknown>]) => {
+      void rest;
+      if (route === "POST /repos/{owner}/{repo}/pulls") {
+        if (opts.status) throw Object.assign(new Error("pr error"), { status: opts.status });
+        return { data: { html_url: "https://github.com/o/r/pull/7", number: 7 } };
+      }
+      if (route === "GET /repos/{owner}/{repo}/pulls") return { data: opts.existing ?? [] };
+      throw new Error(`unexpected route ${route}`);
+    });
+    return { octokit: { request } as unknown as GitHubClient, request };
+  }
+  const pr = (octokit: GitHubClient, over: Partial<Parameters<typeof openPullRequest>[1]> = {}) =>
+    openPullRequest(octokit, { owner: "o", repo: "r", head: "pipeline-doctor/99-1", base: "case-01", title: "t", body: "b", ...over });
+
+  it("opens a PR from the repair branch into the run's branch", async () => {
+    const { octokit, request } = fakePulls();
+    await expect(pr(octokit)).resolves.toEqual({ url: "https://github.com/o/r/pull/7", number: 7, existing: false });
+    expect(request).toHaveBeenCalledWith("POST /repos/{owner}/{repo}/pulls", {
+      owner: "o",
+      repo: "r",
+      head: "pipeline-doctor/99-1",
+      base: "case-01",
+      title: "t",
+      body: "b",
+    });
+  });
+
+  it("reuses the open PR when one already exists for the branch", async () => {
+    const { octokit, request } = fakePulls({ status: 422, existing: [{ html_url: "https://github.com/o/r/pull/3", number: 3 }] });
+    await expect(pr(octokit)).resolves.toEqual({ url: "https://github.com/o/r/pull/3", number: 3, existing: true });
+    expect(request).toHaveBeenCalledWith("GET /repos/{owner}/{repo}/pulls", {
+      owner: "o",
+      repo: "r",
+      head: "o:pipeline-doctor/99-1",
+      state: "open",
+      per_page: 1,
+    });
+  });
+
+  it("passes a 422 through when no open PR exists", async () => {
+    const { octokit } = fakePulls({ status: 422 });
+    await expect(pr(octokit)).rejects.toMatchObject({ status: 422 });
+  });
+
+  it.each([
+    ["head", "main"],
+    ["head", "case-01"],
+    ["head", "feature/x"],
+    ["base", "pipeline-doctor/99-2"],
+    ["base", "case 01"],
+    ["base", "../main"],
+    ["base", ""],
+  ])("refuses %s %j and calls nothing", async (field, value) => {
+    const { octokit, request } = fakePulls();
+    await expect(pr(octokit, { [field]: value })).rejects.toThrow(/refusing a PR/);
+    expect(request).not.toHaveBeenCalled();
+  });
+});
+
 describe("write calls in src/", () => {
   const files = (readdirSync("src", { recursive: true }) as string[])
     .filter((f) => f.endsWith(".ts"))
@@ -148,6 +210,7 @@ describe("write calls in src/", () => {
     "POST /repos/{owner}/{repo}/git/trees",
     "POST /repos/{owner}/{repo}/git/commits",
     "POST /repos/{owner}/{repo}/git/refs",
+    "POST /repos/{owner}/{repo}/pulls",
   ];
 
   it("finds the source files", () => {
@@ -165,7 +228,7 @@ describe("write calls in src/", () => {
     for (const f of files) expect(f.text, f.path).not.toMatch(/\.(rest|graphql|paginate)\b/);
   });
 
-  it("only reads, except the writer's three create calls", () => {
+  it("only reads, except the writer's four create calls", () => {
     for (const f of files) {
       const routes = [...f.text.matchAll(/\.request\(\s*"([A-Z]+) ([^"]+)"/g)].map((m) => `${m[1]} ${m[2]}`);
       const writes = routes.filter((r) => !r.startsWith("GET "));

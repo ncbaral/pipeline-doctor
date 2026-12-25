@@ -79,3 +79,43 @@ export async function pushRepairBranch(
   }
   return commit.sha;
 }
+
+/** A branch a repair PR may target: a plain branch name that is not itself a repair branch. */
+const PR_BASE = /^(?!pipeline-doctor\/)[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+
+/**
+ * Opens a PR from a repair branch into `base`, or returns the open PR that
+ * already exists for that branch. Never merges.
+ */
+export async function openPullRequest(
+  octokit: GitHubClient,
+  o: { owner: string; repo: string; head: string; base: string; title: string; body: string },
+): Promise<{ url: string; number: number; existing: boolean }> {
+  if (!REPAIR_BRANCH.test(o.head)) throw new Error(`refusing a PR from non-repair branch: ${o.head}`);
+  if (!PR_BASE.test(o.base) || o.base.includes("..")) throw new Error(`refusing a PR into ${o.base}`);
+
+  const { owner, repo } = o;
+  try {
+    const { data } = await octokit.request("POST /repos/{owner}/{repo}/pulls", {
+      owner,
+      repo,
+      head: o.head,
+      base: o.base,
+      title: o.title,
+      body: o.body,
+    });
+    return { url: data.html_url, number: data.number, existing: false };
+  } catch (error) {
+    if ((error as { status?: number }).status !== 422) throw error;
+    const { data } = await octokit.request("GET /repos/{owner}/{repo}/pulls", {
+      owner,
+      repo,
+      head: `${owner}:${o.head}`,
+      state: "open",
+      per_page: 1,
+    });
+    const pr = data[0];
+    if (!pr) throw error;
+    return { url: pr.html_url, number: pr.number, existing: true };
+  }
+}

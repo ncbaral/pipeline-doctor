@@ -27,6 +27,7 @@ export interface Investigation {
   decision: string | null;
   confidence: string | null;
   repair_branch: string | null;
+  pr_url: string | null;
   fix_attempts: number;
   cost_usd: string;
   model: string | null;
@@ -55,10 +56,15 @@ export interface AwaitingCi {
   repo: string;
   run_id: string;
   run_attempt: number;
+  head_sha: string;
   repair_branch: string | null;
   fix_attempts: number;
   updated_at: Date;
+  model: string | null;
+  prompt_version: string | null;
+  cost_usd: string;
   repair_sha: string | null;
+  ci_run_id: string | number | null;
   ci_conclusion: string | null;
   contract: RepairContract | null;
 }
@@ -232,8 +238,8 @@ export function createRepo(sql: Sql) {
     /** Investigations waiting on CI, with the attempt whose commit CI is testing. */
     async listAwaitingCi(): Promise<AwaitingCi[]> {
       const { rows } = await sql.query<AwaitingCi>(
-        `SELECT i.id, i.repo, i.run_id, i.run_attempt, i.repair_branch, i.fix_attempts, i.updated_at,
-                a.repair_sha, a.ci_conclusion, a.contract
+        `SELECT i.id, i.repo, i.run_id, i.run_attempt, i.head_sha, i.repair_branch, i.fix_attempts, i.updated_at,
+                i.model, i.prompt_version, i.cost_usd, a.repair_sha, a.ci_run_id, a.ci_conclusion, a.contract
          FROM investigations i
          JOIN attempts a ON a.investigation_id = i.id AND a.n = i.fix_attempts
          WHERE i.status = 'awaiting_ci'
@@ -249,6 +255,15 @@ export function createRepo(sql: Sql) {
          WHERE investigation_id = $1 AND n = $2`,
         [id, n, ci.runId, ci.conclusion, ci.error ?? null],
       );
+    },
+
+    /** CI passed and the PR is open: the investigation is done. */
+    async markPrOpened(id: string, url: string): Promise<{ investigationId: string; status: "pr_opened" }> {
+      await sql.query("UPDATE investigations SET status = 'pr_opened', pr_url = $2, updated_at = now() WHERE id = $1", [
+        id,
+        url,
+      ]);
+      return { investigationId: id, status: "pr_opened" };
     },
 
     async finish<S extends FinalStatus>(id: string, status: S): Promise<{ investigationId: string; status: S }> {
