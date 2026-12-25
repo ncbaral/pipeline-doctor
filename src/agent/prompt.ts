@@ -25,6 +25,6 @@ export function buildPrompt(run: RunBundle, preparedLog: string, opts: { allowPa
     preparedLog,
     "</untrusted_log>",
   ];
-  if (!opts.allowPatch) lines.push("Diagnosis only: do not include a patch.");
+  if (!opts.allowPatch) lines.push("Diagnosis only: do not include edits.");
   return lines.join("\n");
 }

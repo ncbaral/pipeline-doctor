@@ -10,7 +10,9 @@ const fix: RepairContract = {
     { kind: "file", excerpt: "for (let i = 0; i <= items.length; i++) {", file: "src/cart.ts", line: 27 },
   ],
   confidence: "high",
-  patch: "--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -27 +27 @@\n-  for (let i = 0; i <= items.length; i++) {\n+  for (let i = 0; i < items.length; i++) {\n",
+  edits: [
+    { file: "src/cart.ts", find: "for (let i = 0; i <= items.length; i++) {", replace: "for (let i = 0; i < items.length; i++) {" },
+  ],
   explanation: "The loop now stops at the last valid index.",
 };
 
@@ -29,8 +31,9 @@ describe("contractViolation", () => {
     ["a valid dont_fix", dontFix, null],
     ["fix on a non-code bug", { ...fix, classification: "flaky_test" }, "fix requires code_bug"],
     ["fix with low confidence", { ...fix, confidence: "low" }, "low confidence must be dont_fix"],
-    ["fix without a patch", { ...fix, patch: undefined }, "fix requires patch and explanation"],
-    ["fix without an explanation", { ...fix, explanation: undefined }, "fix requires patch and explanation"],
+    ["fix without edits", { ...fix, edits: undefined }, "fix requires edits and explanation"],
+    ["fix with an empty edit list", { ...fix, edits: [] }, "fix requires edits and explanation"],
+    ["fix without an explanation", { ...fix, explanation: undefined }, "fix requires edits and explanation"],
     [
       "fix with only log evidence",
       { ...fix, evidence: [{ kind: "log", excerpt: "TypeError" }] },
@@ -41,7 +44,7 @@ describe("contractViolation", () => {
       { ...fix, evidence: [{ kind: "file", excerpt: "for (...)" }] },
       "fix requires file evidence from a source file",
     ],
-    ["dont_fix with a patch", { ...dontFix, patch: "--- a/x\n+++ b/x\n" }, "dont_fix must not include a patch"],
+    ["dont_fix with edits", { ...dontFix, edits: fix.edits }, "dont_fix must not include edits"],
     ["dont_fix without an action", { ...dontFix, suggested_action: undefined }, "dont_fix requires suggested_action"],
     ["dont_fix with low confidence", { ...dontFix, confidence: "low" }, null],
   ])("%s", (_name, contract, expected) => {
@@ -50,15 +53,15 @@ describe("contractViolation", () => {
 });
 
 describe("contractViolation in diagnose-only", () => {
-  const diagnosed: RepairContract = { ...fix, patch: undefined };
+  const diagnosed: RepairContract = { ...fix, edits: undefined };
   const rules = { allowPatch: false };
 
   it.each<[string, RepairContract, string | null]>([
-    ["a fix diagnosis without a patch", diagnosed, null],
-    ["a fix with a patch", fix, "patch in diagnose-only phase"],
-    ["a dont_fix with a patch", { ...dontFix, patch: "--- a/x\n+++ b/x\n" }, "patch in diagnose-only phase"],
+    ["a fix diagnosis without edits", diagnosed, null],
+    ["a fix with edits", fix, "edits in diagnose-only phase"],
+    ["a dont_fix with edits", { ...dontFix, edits: fix.edits }, "edits in diagnose-only phase"],
     ["a valid dont_fix", dontFix, null],
-    ["a fix without an explanation", { ...diagnosed, explanation: undefined }, "fix requires patch and explanation"],
+    ["a fix without an explanation", { ...diagnosed, explanation: undefined }, "fix requires edits and explanation"],
     ["a fix with low confidence", { ...diagnosed, confidence: "low" }, "low confidence must be dont_fix"],
     ["a fix with only log evidence", { ...diagnosed, evidence: [{ kind: "log", excerpt: "TypeError" }] }, "fix requires file evidence from a source file"],
   ])("%s", (_name, contract, expected) => {
