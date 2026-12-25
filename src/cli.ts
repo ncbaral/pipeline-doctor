@@ -6,7 +6,7 @@ import { loadRun } from "./github/runs.js";
 import { migrate } from "./db/migrate.js";
 import { connect, createRepo } from "./db/repo.js";
 import { createDoctor } from "./agent/doctor.js";
-import { investigateRun } from "./workflow/run.js";
+import { investigateRun, parseRepoKey } from "./workflow/run.js";
 import { pollAwaitingCi } from "./jobs/poll-ci.js";
 import { runEval, writeResults } from "../eval/harness.js";
 
@@ -112,25 +112,26 @@ async function investigate(): Promise<void> {
   });
 }
 
-function requireDiagnoseOnly<C extends { PD_PHASE: string }>(config: C): C {
-  if (config.PD_PHASE !== "diagnose-only") {
-    throw new UsageError("pd eval only runs with PD_PHASE=diagnose-only for now.");
-  }
-  return config;
-}
-
 async function evalCommand(): Promise<void> {
   const args = process.argv.slice(3);
   const fresh = args.includes("--fresh");
-  const casesAt = args.indexOf("--cases");
-  const only = casesAt >= 0 ? (args[casesAt + 1] ?? "").split(",").filter(Boolean) : undefined;
-  const usage = "Usage: npm run pd -- eval [--fresh] [--cases case-01,case-08]";
-  if (casesAt >= 0 && !only?.length) throw new UsageError(usage);
+  const repair = args.includes("--repair");
+  const valueOf = (flag: string) => {
+    const at = args.indexOf(flag);
+    return at >= 0 ? { at, value: args[at + 1] ?? "" } : undefined;
+  };
+  const casesArg = valueOf("--cases");
+  const resumeArg = valueOf("--resume");
+  const only = casesArg ? casesArg.value.split(",").filter(Boolean) : undefined;
+  const usage = "Usage: npm run pd -- eval [--repair] [--fresh | --resume <eval id>] [--cases case-01,case-08]";
+  if ((casesArg && !only?.length) || (resumeArg && !resumeArg.value)) throw new UsageError(usage);
+  if (repair && !fresh && !resumeArg) throw new UsageError(`--repair needs --fresh or --resume <eval id>. ${usage}`);
   // npm swallows flags given before a bare `--`, which would silently turn a subset into a full run.
-  const stray = args.filter((a, i) => a !== "--fresh" && a !== "--cases" && !(casesAt >= 0 && i === casesAt + 1));
+  const values = new Set([casesArg?.at, resumeArg?.at].filter((i) => i !== undefined).map((i) => i + 1));
+  const stray = args.filter((a, i) => !["--fresh", "--repair", "--cases", "--resume"].includes(a) && !values.has(i));
   if (stray.length) throw new UsageError(`Unexpected argument(s): ${stray.join(" ")}. ${usage}`);
 
-  const modelConfig = requireDiagnoseOnly(loadModelConfig());
+  const modelConfig = loadModelConfig();
   const { PD_TARGET_REPO } = loadGitHubConfig();
   const octokit = await installationOctokit();
   await withDb(async (sql) => {
@@ -141,12 +142,15 @@ async function evalCommand(): Promise<void> {
       config: modelConfig,
       targetRepo: PD_TARGET_REPO,
       fresh,
+      repair,
+      resume: resumeArg?.value,
       only,
       log: (line) => console.error(line),
     });
     const files = await writeResults(report);
     console.log(report.markdown);
     console.log(`\nWrote ${files.join(" and ")}`);
+    if (report.namespace) console.log(`Continue this eval with: npm run pd -- eval${report.phase === "repair" ? " --repair" : ""} --resume ${report.namespace}`);
   });
 }
 
@@ -165,7 +169,9 @@ async function poll(): Promise<void> {
     const db = createRepo(sql);
     const doctor = createDoctor(modelConfig, { onProgress: (line) => console.error(`  ${line}`) });
     for (;;) {
-      const lines = await pollAwaitingCi({ repo: db, octokit, doctor, config: modelConfig });
+      // Eval repairs are polled by `pd eval`, which waits on them itself.
+      const only = (inv: { repo: string }) => parseRepoKey(inv.repo)?.evalId === null;
+      const lines = await pollAwaitingCi({ repo: db, octokit, doctor, config: modelConfig, only });
       if (lines.length === 0) console.log("nothing is awaiting CI");
       for (const l of lines) console.log(`${l.result}: ${l.id} ${l.branch ?? "-"} · ${l.detail}`);
       const pending = lines.some((l) => l.result === "waiting" || l.result === "running" || l.result === "retried");

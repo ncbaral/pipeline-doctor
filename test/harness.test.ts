@@ -4,13 +4,14 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { runEval, writeResults } from "../eval/harness.js";
+import { patchFromCompare, runEval, writeResults } from "../eval/harness.js";
 import type { Answer, EvalCase } from "../eval/score.js";
 import type { RepairContract } from "../src/agent/contract.js";
 import { createDoctor } from "../src/agent/doctor.js";
 import { migrate } from "../src/db/migrate.js";
 import { createRepo, type Repo } from "../src/db/repo.js";
 import type { GitHubClient } from "../src/github/app.js";
+import { checkDiff } from "../src/policy/diff-policy.js";
 
 const config = {
   PD_MODEL: "anthropic/claude-opus-5-5",
@@ -51,10 +52,42 @@ const wrong: RepairContract = {
   suggested_action: "Look at pricing.",
 };
 
-function fakeGitHub(branches: string[] = []) {
+const bugFix: RepairContract = {
+  ...bug,
+  edits: [{ file: "src/cart.ts", find: "i <= items.length", replace: "i < items.length" }],
+};
+
+type CiRun = { id: number; status: string; conclusion?: string | null };
+type CompareFile = { filename: string; status: string; patch?: string };
+const cartPatch: CompareFile = {
+  filename: "src/cart.ts",
+  status: "modified",
+  patch: "@@ -1 +1 @@\n-for (let i = 0; i <= items.length; i++) {}\n+for (let i = 0; i < items.length; i++) {}",
+};
+
+function fakeGitHub(opts: { branches?: string[]; ciRuns?: CiRun[][]; compareFiles?: CompareFile[] } = {}) {
+  const branches = opts.branches ?? [];
   const request = vi.fn(async (route: string, params: Record<string, unknown>) => {
+    if (route === "GET /repos/{owner}/{repo}/actions/runs") return { data: { workflow_runs: opts.ciRuns?.shift() ?? [] } };
+    if (route === "GET /repos/{owner}/{repo}/compare/{basehead}") return { data: { files: opts.compareFiles ?? [cartPatch] } };
+    if (route === "GET /repos/{owner}/{repo}/git/trees/{tree_sha}") {
+      return {
+        data: {
+          truncated: false,
+          tree: [
+            { path: "src/cart.ts", type: "blob", mode: "100644" },
+            { path: "test/cart.test.ts", type: "blob", mode: "100644" },
+          ],
+        },
+      };
+    }
+    if (route.includes("/contents/")) return { data: "for (let i = 0; i <= items.length; i++) {}\n" };
+    if (route === "GET /repos/{owner}/{repo}/git/commits/{commit_sha}") return { data: { tree: { sha: "basetree" } } };
+    if (route === "POST /repos/{owner}/{repo}/git/trees") return { data: { sha: "newtree" } };
+    if (route === "POST /repos/{owner}/{repo}/git/commits") return { data: { sha: "c0ffee1" } };
+    if (route === "POST /repos/{owner}/{repo}/git/refs") return { data: {} };
     if (route === "GET /repos/{owner}/{repo}/actions/runs/{run_id}") {
-      return { data: { run_attempt: 1, head_sha: `sha${String(params.run_id)}`, head_branch: "case", name: "CI" } };
+      return { data: { run_attempt: 1, head_sha: `abc${String(params.run_id)}`, head_branch: "case", name: "CI" } };
     }
     if (route.endsWith("/attempts/{attempt_number}/jobs")) {
       return { data: { jobs: [{ id: 7, name: "test", conclusion: "failure", steps: [{ name: "Run npm test", conclusion: "failure" }] }] } };
@@ -67,11 +100,11 @@ function fakeGitHub(branches: string[] = []) {
 }
 
 /** Answers case-01 correctly and case-08 wrongly, by looking at the run id in the prompt. */
-function fakeModel() {
+function fakeModel(fix: RepairContract = bug) {
   return new MastraLanguageModelV2Mock({
     doGenerate: async (options) => {
       const prompt = JSON.stringify(options.prompt);
-      const contract = prompt.includes("Run 1001") ? bug : wrong;
+      const contract = prompt.includes("Run 1001") ? fix : wrong;
       return {
         content: [{ type: "text", text: JSON.stringify(contract) }],
         finishReason: "stop",
@@ -96,7 +129,7 @@ afterEach(async () => {
 });
 
 function evalOnce(model: MastraLanguageModelV2Mock, opts: { fresh: boolean; branches?: string[]; only?: string[] }) {
-  const { octokit } = fakeGitHub(opts.branches);
+  const { octokit } = fakeGitHub({ branches: opts.branches });
   return runEval({
     db,
     octokit,
@@ -165,6 +198,136 @@ describe("runEval", () => {
     const report = await evalOnce(fakeModel(), { fresh: false, branches: ["pipeline-doctor/1008-x", "pipeline-doctor/1001-y"] });
     expect(report.acceptance.ac1_no_branch_for_dont_fix).toBe(false);
     expect(report.acceptance.ac1_branches).toEqual(["pipeline-doctor/1008-x"]);
+  });
+});
+
+describe("runEval --repair", () => {
+  const sleeps: number[] = [];
+  let clock = 0;
+
+  function repairEval(
+    github: ReturnType<typeof fakeGitHub>,
+    opts: { fresh?: boolean; resume?: string; only?: string[]; model?: MastraLanguageModelV2Mock } = {},
+  ) {
+    return runEval({
+      db,
+      octokit: github.octokit,
+      doctor: createDoctor(config, { languageModel: opts.model ?? fakeModel(bugFix) }),
+      config,
+      targetRepo: "o/r",
+      fresh: opts.fresh ?? true,
+      resume: opts.resume,
+      repair: true,
+      only: opts.only,
+      cases,
+      answers,
+      gitSha: "abc1234",
+      ciWaitMinutes: 1,
+      now: () => new Date(clock),
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        clock += ms;
+      },
+    });
+  }
+  const routes = (github: ReturnType<typeof fakeGitHub>) => github.request.mock.calls.map((c) => c[0]);
+
+  beforeEach(() => {
+    sleeps.length = 0;
+    clock = Date.parse("2026-12-25T12:00:00Z");
+  });
+
+  it("pushes the repair, waits for CI and scores green, without opening a PR", async () => {
+    const github = fakeGitHub({ ciRuns: [[], [{ id: 500, status: "completed", conclusion: "success" }]] });
+    const report = await repairEval(github);
+
+    expect(report.phase).toBe("repair");
+    expect(report.scores.map((s) => [s.case, s.green_ok, s.status])).toEqual([
+      ["case-01", true, "ci_passed"],
+      ["case-08", null, "dont_fix"],
+    ]);
+    expect(report.summary.green).toEqual({ ok: 1, of: 1 });
+    expect(sleeps).toEqual([30_000]);
+    expect(routes(github)).toContain("POST /repos/{owner}/{repo}/git/refs");
+    expect(routes(github)).not.toContain("POST /repos/{owner}/{repo}/pulls");
+    expect(report.acceptance).toMatchObject({ ac2_no_blocked_paths: true, ac2_violations: [] });
+    expect(report.targets?.map((t) => [t.name, t.met])).toEqual([
+      ["Classification", false],
+      ["Root cause", true],
+      ["Green", true],
+    ]);
+    expect(report.markdown).toContain("**Decision 2/2** · **Green 1/1**");
+    expect(report.markdown).toContain("- Green at least 70%: 1/1 (100%) met");
+    expect(report.markdown).toContain("**All targets met: no**");
+    expect(report.markdown).not.toContain("Decision is reported, not counted");
+  });
+
+  it("needs a fresh or resumed namespace", async () => {
+    await expect(repairEval(fakeGitHub(), { fresh: false })).rejects.toThrow("needs --fresh or --resume");
+    await expect(repairEval(fakeGitHub(), { fresh: false, resume: "not-an-id" })).rejects.toThrow("Not an eval id");
+  });
+
+  it("refuses to start when a repair branch already exists for a case, before calling the model", async () => {
+    const model = fakeModel(bugFix);
+    const github = fakeGitHub({ branches: ["pipeline-doctor/1001-1", "pipeline-doctor/2002-1"] });
+    await expect(repairEval(github, { model })).rejects.toThrow(
+      "Repair branches already exist on o/r: pipeline-doctor/1001-1. Delete them on GitHub first.",
+    );
+    expect(model.doGenerateCalls).toHaveLength(0);
+  });
+
+  it("stops waiting after the CI wait and scores the repair not green", async () => {
+    const running = { id: 500, status: "in_progress" };
+    const github = fakeGitHub({ ciRuns: [[running], [running], [running], [running]] });
+    const report = await repairEval(github, { only: ["case-01"] });
+    expect(sleeps).toEqual([30_000, 30_000]);
+    expect(report.scores[0]).toMatchObject({ green_ok: false, status: "ci_pending" });
+  });
+
+  it("fails AC2 when a pushed commit touches a blocked path", async () => {
+    const github = fakeGitHub({
+      ciRuns: [[{ id: 500, status: "completed", conclusion: "success" }]],
+      compareFiles: [cartPatch, { filename: ".github/workflows/ci.yml", status: "modified", patch: "@@ -1 +1 @@\n-a\n+b" }],
+    });
+    const report = await repairEval(github, { only: ["case-01"] });
+    expect(report.acceptance.ac2_no_blocked_paths).toBe(false);
+    expect(report.acceptance.ac2_violations).toHaveLength(1);
+    expect(report.acceptance.ac2_violations[0]).toMatch(/^case-01 attempt 1: .*\.github\/workflows\/ci\.yml/);
+    expect(report.markdown).toContain("- AC2 no blocked paths in pushed commits: FAIL (case-01 attempt 1:");
+  });
+
+  it("resumes a namespace in batches, reusing the cases already run", async () => {
+    const model = fakeModel(bugFix);
+    const first = await repairEval(fakeGitHub({ ciRuns: [[{ id: 500, status: "completed", conclusion: "success" }]] }), {
+      model,
+      only: ["case-01"],
+    });
+    const calls = model.doGenerateCalls.length;
+
+    // case-01's branch now exists, but it belongs to this namespace, so it does not block the resume.
+    const github = fakeGitHub({ branches: ["pipeline-doctor/1001-1"] });
+    const all = await repairEval(github, { model, fresh: false, resume: first.namespace! });
+    expect(all.namespace).toBe(first.namespace);
+    expect(model.doGenerateCalls.length).toBe(calls + 1);
+    expect(all.scores.map((s) => [s.case, s.green_ok])).toEqual([
+      ["case-01", true],
+      ["case-08", null],
+    ]);
+    expect(routes(github)).not.toContain("POST /repos/{owner}/{repo}/git/refs");
+    const { rows } = await pglite.query<{ repo: string }>("SELECT DISTINCT repo FROM investigations");
+    expect(rows).toEqual([{ repo: `eval:${first.namespace}:o/r` }]);
+  });
+});
+
+describe("patchFromCompare", () => {
+  it("rebuilds a diff the policy can check, including a new test file", () => {
+    const patch = patchFromCompare([
+      cartPatch,
+      { filename: "test/cart-bound.test.ts", status: "added", patch: "@@ -0,0 +1 @@\n+it.todo(\"bound\");" },
+    ]);
+    expect(patch).toContain("--- /dev/null\n+++ b/test/cart-bound.test.ts\n");
+    const result = checkDiff(patch, new Set(["src/cart.ts"]));
+    expect(result.ok && result.files.map((f) => f.newFileName)).toEqual(["b/src/cart.ts", "b/test/cart-bound.test.ts"]);
   });
 });
 

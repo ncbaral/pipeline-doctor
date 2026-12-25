@@ -12,6 +12,15 @@ export interface RunRequest {
   source: Source;
 }
 
+const REPO_KEY = /^(?:eval:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/;
+
+/** Splits an investigations.repo value into the repository and, for an eval namespace, the eval id. */
+export function parseRepoKey(key: string): { owner: string; repo: string; evalId: string | null } | null {
+  const m = REPO_KEY.exec(key);
+  if (!m?.[2] || !m[3] || [m[2], m[3]].some((part) => /^\.+$/.test(part))) return null;
+  return { owner: m[2], repo: m[3], evalId: m[1] ?? null };
+}
+
 export type RunOutcome =
   | { ran: true; id: string; status: string; costUsd: number; reason?: string }
   | { ran: false; id: string; status: string; note: string };
