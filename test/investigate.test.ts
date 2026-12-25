@@ -8,6 +8,7 @@ import { createRepo, type Repo } from "../src/db/repo.js";
 import type { GitHubClient } from "../src/github/app.js";
 import { pollAwaitingCi } from "../src/jobs/poll-ci.js";
 import { createInvestigateWorkflow } from "../src/workflow/investigate.js";
+import { parseRepoKey } from "../src/workflow/run.js";
 
 const OPUS = "anthropic/claude-opus-5-5";
 const config = { PD_MODEL: OPUS, PD_EFFORT: "medium", PD_MAX_COST_USD: 1 } as const;
@@ -347,13 +348,14 @@ describe("CI poller", () => {
   async function pushed(
     ciRuns: CiRun[][],
     steps: Step[] = [{ contract: { ...diagnosis, edits: FIRST } }, { contract: { ...diagnosis, edits: SECOND } }],
+    repoKey = "o/r",
   ) {
     const github = fakeGitHub({ ciRuns });
     const model = fakeModel(steps);
     const doctor = createDoctor(config, { languageModel: model });
     const deps = { repo, octokit: github.octokit, doctor, config: repairPhase };
     const inv = await repo.createInvestigation({
-      repo: "o/r",
+      repo: repoKey,
       runId: 99,
       attempt: 1,
       headSha: "d365ba5",
@@ -382,7 +384,8 @@ describe("CI poller", () => {
       request: github.request,
       model,
       attempts,
-      poll: (now?: Date) => pollAwaitingCi({ ...deps, now: now ? () => now : undefined }),
+      poll: (now?: Date, only?: Parameters<typeof pollAwaitingCi>[0]["only"]) =>
+        pollAwaitingCi({ ...deps, now: now ? () => now : undefined, only }),
     };
   }
   const refsCreated = (request: ReturnType<typeof fakeGitHub>["request"]) =>
@@ -424,6 +427,28 @@ describe("CI poller", () => {
 
     // Done: nothing is left awaiting CI.
     expect(await t.poll()).toEqual([]);
+  });
+
+  it("never opens a PR for an eval repair, and counts it as passed", async () => {
+    const key = "eval:0b6f3c1e-2a4d-4e8f-9c7b-1d2e3f4a5b6c:o/r";
+    const t = await pushed([[{ id: 500, status: "completed", conclusion: "success" }]], undefined, key);
+    const passed = { id: t.id, branch: "pipeline-doctor/99-1", result: "passed", detail: "CI run 500 passed; eval runs open no PR" };
+    expect(await t.poll()).toEqual([passed]);
+    expect(await repo.getInvestigation(t.id)).toMatchObject({ status: "awaiting_ci", pr_url: null });
+
+    // The recorded pass is read back without asking GitHub again.
+    const calls = t.request.mock.calls.length;
+    expect(await t.poll()).toEqual([passed]);
+    expect(t.request.mock.calls.length).toBe(calls);
+    const routes = t.request.mock.calls.map((c) => c[0]);
+    expect(routes).not.toContain("POST /repos/{owner}/{repo}/pulls");
+    expect(routes).not.toContain("GET /repos/{owner}/{repo}/compare/{basehead}");
+  });
+
+  it("polls only the investigations the filter keeps", async () => {
+    const t = await pushed([[{ id: 500, status: "completed", conclusion: "success" }]]);
+    expect(await t.poll(undefined, () => false)).toEqual([]);
+    expect(t.request.mock.calls.map((c) => c[0])).not.toContain("GET /repos/{owner}/{repo}/actions/runs");
   });
 
   it("opens the PR for a pass recorded before PRs existed", async () => {
@@ -500,6 +525,23 @@ describe("CI poller", () => {
       detail: "CI run 500 ended failure; attempt 2 is dont_fix",
     });
     expect(refsCreated(t.request)).toEqual(["refs/heads/pipeline-doctor/99-1"]);
+  });
+});
+
+describe("parseRepoKey", () => {
+  it.each([
+    ["o/r", { owner: "o", repo: "r", evalId: null }],
+    [
+      "eval:0b6f3c1e-2a4d-4e8f-9c7b-1d2e3f4a5b6c:ncbaral/pipeline-doctor-sample",
+      { owner: "ncbaral", repo: "pipeline-doctor-sample", evalId: "0b6f3c1e-2a4d-4e8f-9c7b-1d2e3f4a5b6c" },
+    ],
+    ["eval:not-a-uuid:o/r", null],
+    ["o/r/x", null],
+    ["o", null],
+    ["../r", null],
+    ["o/.", null],
+  ])("%s", (key, expected) => {
+    expect(parseRepoKey(key)).toEqual(expected);
   });
 });
 

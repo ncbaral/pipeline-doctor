@@ -69,6 +69,12 @@ export interface AwaitingCi {
   contract: RepairContract | null;
 }
 
+export interface AttemptRow {
+  n: number;
+  repair_sha: string | null;
+  ci_conclusion: string | null;
+}
+
 export class AttemptLimitError extends Error {
   constructor(investigationId: string) {
     super(`Investigation ${investigationId} has used all ${MAX_FIX_ATTEMPTS} fix attempts`);
@@ -191,6 +197,24 @@ export function createRepo(sql: Sql) {
       const { rows } = await sql.query<{ n: number; contract: RepairContract | null; error: string | null }>(
         "SELECT n, contract, error FROM attempts WHERE investigation_id = $1 ORDER BY n DESC LIMIT 1",
         [id],
+      );
+      return rows[0] ?? null;
+    },
+
+    /** Every attempt for an investigation, oldest first, with its repair commit and CI result. */
+    async listAttempts(id: string): Promise<AttemptRow[]> {
+      const { rows } = await sql.query<AttemptRow>(
+        "SELECT n, repair_sha, ci_conclusion FROM attempts WHERE investigation_id = $1 ORDER BY n",
+        [id],
+      );
+      return rows;
+    },
+
+    /** The investigation for one run attempt under a repo key, if there is one. */
+    async findInvestigation(repo: string, runId: number, attempt: number): Promise<Investigation | null> {
+      const { rows } = await sql.query<Investigation>(
+        "SELECT * FROM investigations WHERE repo = $1 AND run_id = $2 AND run_attempt = $3",
+        [repo, runId, attempt],
       );
       return rows[0] ?? null;
     },

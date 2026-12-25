@@ -26,9 +26,12 @@ With `PD_PHASE=repair`, a `fix` contract gives its change as find-and-replace `e
 
 ## Eval
 
-`npm run pd -- eval` runs every benchmark case in `eval/cases.json` through the same workflow as `pd investigate`, scores the saved contracts against `eval/answers.json`, and writes `eval/results/<time>-<model>-<prompt>.json` and `.md` plus an `eval_runs` row.
+`npm run pd -- eval` runs every benchmark case in `eval/cases.json` through the same workflow as `pd investigate` (diagnose-only, whatever `PD_PHASE` says), scores the saved contracts against `eval/answers.json`, and writes `eval/results/<time>-<model>-<prompt>.json` and `.md` plus an `eval_runs` row.
 
 - Without `--fresh`, cases that already have a result are rescored for free. With `--fresh`, every case is diagnosed again in a new `eval:<id>:owner/repo` namespace.
 - `npm run pd -- eval --cases case-01,case-08` runs a subset (useful on rate-limited free models). Keep the bare `--`: without it npm takes the flags for itself, and `pd eval` refuses the leftover arguments rather than running every case.
-- Scores: classification; root cause (evidence cites the answer's file within ±3 lines, and the diagnosis or explanation names a keyword) for code bugs; decision is reported but not counted while diagnose-only.
+- `--resume <eval id>` continues an earlier namespace: cases already run there are reused, so a run can be split into batches and then rescored as a whole for free.
+- `--repair` runs the repair phase and needs `--fresh` or `--resume`. Code-bug fixes are pushed to repair branches as in production, and the eval polls their CI (retry included) for up to 20 minutes. Eval repairs never open a PR, and `pd poll` leaves them alone. It refuses to start if a `pipeline-doctor/<runId>-*` branch already exists for a case it has not run yet, so delete old repair branches on GitHub first.
+- Scores: classification; root cause (evidence cites the answer's file within ±3 lines, and the diagnosis or explanation names a keyword) for code bugs; decision, counted only in a repair run; green (CI passed on a repair commit) for cases to fix, repair runs only.
+- A repair run also prints the go/no-go targets (classification at least 90%, root cause at least 80%, green at least 70%, acceptance checks pass) and re-checks every pushed repair commit against the diff policy (AC2).
 - The answer key is read only by the scorer, after the agent has finished. It is never sent to the agent.

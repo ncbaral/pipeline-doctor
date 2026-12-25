@@ -3,11 +3,13 @@ import type { GitHubClient } from "../github/app.js";
 import { prTitle, renderPrBody } from "../github/pr-body.js";
 import { openPullRequest, REPAIR_BRANCH } from "../github/writer.js";
 import { createInvestigateWorkflow, type InvestigateDeps } from "../workflow/investigate.js";
+import { parseRepoKey } from "../workflow/run.js";
 
 /** How long a pushed repair may wait for its CI run to appear before it counts as not validated. */
 export const CI_START_TIMEOUT_MINUTES = 30;
 
-export type PollResult = "waiting" | "running" | "pr_opened" | "retried" | "not_validated" | "error";
+/** `passed` is a green eval repair: eval investigations never open a PR. */
+export type PollResult = "waiting" | "running" | "passed" | "pr_opened" | "retried" | "not_validated" | "error";
 
 export interface PollLine {
   id: string;
@@ -18,16 +20,19 @@ export interface PollLine {
 
 export interface PollDeps extends InvestigateDeps {
   now?: () => Date;
+  /** Polls only the investigations this returns true for; all of them when unset. */
+  only?: (inv: AwaitingCi) => boolean;
 }
 
 /**
  * One pass over every investigation in `awaiting_ci`: record finished CI runs,
  * retry a failed first attempt, and end a failed last attempt as fix_not_validated.
- * A passed run opens the PR.
+ * A passed run opens the PR, except in an eval namespace, where it only counts as passed.
  */
 export async function pollAwaitingCi(deps: PollDeps): Promise<PollLine[]> {
   const lines: PollLine[] = [];
   for (const inv of await deps.repo.listAwaitingCi()) {
+    if (deps.only && !deps.only(inv)) continue;
     try {
       lines.push(await pollOne(deps, inv));
     } catch (error) {
@@ -49,12 +54,15 @@ async function pollOne(deps: PollDeps, inv: AwaitingCi): Promise<PollLine> {
   const line = (result: PollResult, detail: string): PollLine => ({ id: inv.id, branch, result, detail });
 
   if (!branch || !REPAIR_BRANCH.test(branch) || !inv.repair_sha) throw new Error("no repair branch or commit recorded");
-  const [owner, repo] = inv.repo.split("/");
-  if (!owner || !repo || inv.repo.includes(":")) throw new Error(`not a repository: ${inv.repo}`);
+  const key = parseRepoKey(inv.repo);
+  if (!key) throw new Error(`not a repository: ${inv.repo}`);
+  const { owner, repo } = key;
+  const passed = (ciRunId: number) =>
+    key.evalId === null
+      ? openPr(deps, inv, { owner, repo, branch, ciRunId })
+      : line("passed", `CI run ${ciRunId} passed; eval runs open no PR`);
 
-  if (inv.ci_conclusion === "success" && inv.ci_run_id !== null) {
-    return openPr(deps, inv, { owner, repo, branch, ciRunId: Number(inv.ci_run_id) });
-  }
+  if (inv.ci_conclusion === "success" && inv.ci_run_id !== null) return passed(Number(inv.ci_run_id));
 
   const { data } = await octokit.request("GET /repos/{owner}/{repo}/actions/runs", {
     owner,
@@ -79,7 +87,7 @@ async function pollOne(deps: PollDeps, inv: AwaitingCi): Promise<PollLine> {
   const runId = Number(run.id);
   const conclusion = run.conclusion ?? "unknown";
   await db.recordCi(inv.id, n, { runId, conclusion });
-  if (conclusion === "success") return openPr(deps, inv, { owner, repo, branch, ciRunId: runId });
+  if (conclusion === "success") return passed(runId);
 
   if (n >= MAX_FIX_ATTEMPTS) {
     await db.finish(inv.id, "fix_not_validated");

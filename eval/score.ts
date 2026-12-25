@@ -25,9 +25,9 @@ export interface CaseScore {
   classification_ok: boolean;
   /** null when the case has no root cause to find (not a code bug). */
   root_cause_ok: boolean | null;
-  /** Reported, not counted in Phase 4 (diagnose-only). */
+  /** Reported, but counted only in a repair run. */
   decision_ok: boolean | null;
-  /** null until Phase 5 opens PRs. */
+  /** Repair runs only: CI passed on a repair commit. null for dont_fix cases and diagnose-only runs. */
   green_ok: boolean | null;
   status: string;
   cost_usd: number;
@@ -60,14 +60,14 @@ export function rootCauseFound(contract: RepairContract, rootCause: NonNullable<
 
 export function scoreCase(
   answer: Answer,
-  result: { contract: RepairContract | null; status: string; costUsd: number; reason?: string },
+  result: { contract: RepairContract | null; status: string; costUsd: number; reason?: string; green?: boolean },
 ): CaseScore {
   const { contract } = result;
   const base = {
     case: answer.case,
     expected: answer.classification,
     got: contract?.classification ?? null,
-    green_ok: null,
+    green_ok: answer.decision === "fix" && result.green !== undefined ? result.green : null,
     status: result.status,
     cost_usd: result.costUsd,
     ...(result.reason ? { reason: result.reason } : {}),
@@ -88,6 +88,7 @@ export interface Summary {
   classification: { ok: number; of: number };
   root_cause: { ok: number; of: number };
   decision: { ok: number; of: number };
+  green: { ok: number; of: number };
   total_cost_usd: number;
   max_cost_usd: number;
 }
@@ -103,6 +104,7 @@ export function summarize(scores: CaseScore[]): Summary {
     classification: count((s) => s.classification_ok),
     root_cause: count((s) => s.root_cause_ok),
     decision: count((s) => s.decision_ok),
+    green: count((s) => s.green_ok),
     total_cost_usd: costs.reduce((a, b) => a + b, 0),
     max_cost_usd: costs.length ? Math.max(...costs) : 0,
   };

@@ -68,6 +68,13 @@ describe("scoreCase", () => {
     });
   });
 
+  it("scores green only for a case to fix in a repair run", () => {
+    expect(scoreCase(case01, { contract: found, status: "ci_passed", costUsd: 0, green: true }).green_ok).toBe(true);
+    expect(scoreCase(case01, { contract: found, status: "dont_fix", costUsd: 0, green: false }).green_ok).toBe(false);
+    expect(scoreCase(case08, { contract: found, status: "dont_fix", costUsd: 0, green: false }).green_ok).toBeNull();
+    expect(scoreCase(case01, { contract: found, status: "diagnosed", costUsd: 0 }).green_ok).toBeNull();
+  });
+
   it("scores a run with no contract as zero and keeps the reason", () => {
     expect(scoreCase(case01, { contract: null, status: "failed", costUsd: 0, reason: "timed out" })).toMatchObject({
       got: null,
@@ -88,6 +95,7 @@ describe("summarize", () => {
       classification: { ok: 1, of: 2 },
       root_cause: { ok: 1, of: 1 },
       decision: { ok: 0, of: 1 },
+      green: { ok: 0, of: 0 },
       total_cost_usd: 0.75,
       max_cost_usd: 0.5,
     });
