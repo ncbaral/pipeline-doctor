@@ -22,8 +22,10 @@
   "dependencies": {
     "@mastra/core": "1.91",
     "@octokit/app": "^16.1.5",
+    "diff": "^10.0.1",
     "dotenv": "^18.0.10",
     "pg": "^8.23.1",
+    "picomatch": "^4.0.7",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -31,6 +33,7 @@
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.20.8",
     "@types/pg": "^8.23.1",
+    "@types/picomatch": "^4.0.3",
     "eslint": "^10.17.0",
     "tsx": "^4.23.16",
     "typescript": "^6.0.3",
