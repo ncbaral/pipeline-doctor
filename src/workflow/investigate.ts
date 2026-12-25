@@ -7,6 +7,7 @@ import type { ModelConfig } from "../config.js";
 import type { Repo } from "../db/repo.js";
 import type { GitHubClient } from "../github/app.js";
 import { loadRun } from "../github/runs.js";
+import { pushRepair, type RepairResult } from "./repair.js";
 
 export interface InvestigateDeps {
   repo: Repo;
@@ -32,7 +33,10 @@ export const InvestigateOutput = z.object({
   reason: z.string().optional(),
 });
 
-/** load → trim/redact → diagnose → check → save. All durable state lives in our own tables. */
+/**
+ * load → trim/redact → diagnose → check → save, then in the repair phase
+ * policy → apply → push. All durable state lives in our own tables.
+ */
 export function createInvestigateWorkflow(deps: InvestigateDeps) {
   const allowPatch = deps.config.PD_PHASE !== "diagnose-only";
 
@@ -83,8 +87,24 @@ export function createInvestigateWorkflow(deps: InvestigateDeps) {
       if (!allowPatch) {
         return { ...(await repo.finish(i.investigationId, "diagnosed")), costUsd: out.costUsd };
       }
-      // TODO(step 5.2-5.3): checkDiff → apply → pushRepairBranch → status awaiting_ci
-      throw new Error("Repair phase is not built yet (Phase 5). Set PD_PHASE=diagnose-only.");
+      let pushed: RepairResult;
+      try {
+        pushed = await pushRepair(deps.octokit, {
+          owner: i.owner,
+          repo: i.repo,
+          sha: i.sha,
+          runId: i.runId,
+          attempt: n,
+          patch: out.contract.patch ?? "",
+        });
+      } catch (error) {
+        const reason = `push failed: ${error instanceof Error ? error.message : String(error)}`;
+        return { ...(await repo.failAttempt(i.investigationId, n, reason)), costUsd: out.costUsd, reason };
+      }
+      if (!pushed.ok) {
+        return { ...(await repo.rejectPatch(i.investigationId, n, pushed.reason)), costUsd: out.costUsd, reason: pushed.reason };
+      }
+      return { ...(await repo.markAwaitingCi(i.investigationId, n, pushed)), costUsd: out.costUsd };
     },
   });
 

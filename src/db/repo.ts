@@ -26,6 +26,7 @@ export interface Investigation {
   classification: string | null;
   decision: string | null;
   confidence: string | null;
+  repair_branch: string | null;
   fix_attempts: number;
   cost_usd: string;
   model: string | null;
@@ -188,6 +189,31 @@ export function createRepo(sql: Sql) {
          VALUES ($1, $2, $3, $4, $5, $6)`,
         [run.id, run.model, run.promptVersion, run.gitSha, JSON.stringify(run.scores), JSON.stringify(run.acceptance)],
       );
+    },
+
+    /** The policy or apply refused attempt n's patch: record why and end as failed. */
+    async rejectPatch(id: string, n: number, reason: string): Promise<{ investigationId: string; status: "failed" }> {
+      await sql.query("UPDATE attempts SET patch_rejected_reason = $3, error = $3 WHERE investigation_id = $1 AND n = $2", [
+        id,
+        n,
+        reason,
+      ]);
+      await sql.query("UPDATE investigations SET status = 'failed', updated_at = now() WHERE id = $1", [id]);
+      return { investigationId: id, status: "failed" };
+    },
+
+    /** Attempt n's repair commit is on its branch; CI decides what happens next. */
+    async markAwaitingCi(
+      id: string,
+      n: number,
+      push: { branch: string; sha: string },
+    ): Promise<{ investigationId: string; status: "awaiting_ci" }> {
+      await sql.query("UPDATE attempts SET repair_sha = $3 WHERE investigation_id = $1 AND n = $2", [id, n, push.sha]);
+      await sql.query(
+        "UPDATE investigations SET status = 'awaiting_ci', repair_branch = $2, updated_at = now() WHERE id = $1",
+        [id, push.branch],
+      );
+      return { investigationId: id, status: "awaiting_ci" };
     },
 
     async finish<S extends FinalStatus>(id: string, status: S): Promise<{ investigationId: string; status: S }> {

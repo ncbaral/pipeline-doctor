@@ -84,7 +84,7 @@ async function migrateCommand(): Promise<void> {
 
 async function investigate(): Promise<void> {
   const { owner, repo, runId, attempt } = runArgs("investigate");
-  const modelConfig = requireDiagnoseOnly(loadModelConfig());
+  const modelConfig = loadModelConfig();
   const octokit = await installationOctokit();
 
   await withDb(async (sql) => {
@@ -104,6 +104,7 @@ async function investigate(): Promise<void> {
     const saved = await db.getInvestigation(outcome.id);
     console.log(`${outcome.status}: ${saved?.classification ?? "-"} / ${saved?.decision ?? "-"} / ${saved?.confidence ?? "-"}`);
     if (outcome.reason) console.log(`reason: ${outcome.reason}`);
+    if (saved?.repair_branch) console.log(`branch: ${saved.repair_branch}`);
     console.log(`cost: USD ${outcome.costUsd.toFixed(4)}`);
     const latest = await db.getLatestAttempt(outcome.id);
     if (latest?.contract) console.log(JSON.stringify(latest.contract, null, 2));
@@ -112,7 +113,7 @@ async function investigate(): Promise<void> {
 
 function requireDiagnoseOnly<C extends { PD_PHASE: string }>(config: C): C {
   if (config.PD_PHASE !== "diagnose-only") {
-    throw new UsageError("Only PD_PHASE=diagnose-only is built so far (repairs come in Phase 5).");
+    throw new UsageError("pd eval only runs with PD_PHASE=diagnose-only for now.");
   }
   return config;
 }

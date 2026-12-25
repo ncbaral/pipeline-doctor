@@ -11,6 +11,7 @@ import { createInvestigateWorkflow } from "../src/workflow/investigate.js";
 const OPUS = "anthropic/claude-opus-5-5";
 const config = { PD_MODEL: OPUS, PD_EFFORT: "medium", PD_MAX_COST_USD: 1 } as const;
 const phase = { PD_PHASE: "diagnose-only", PD_PROMPT_VERSION: "v1" } as const;
+const repairPhase = { PD_PHASE: "repair", PD_PROMPT_VERSION: "v1" } as const;
 
 const diagnosis: RepairContract = {
   classification: "code_bug",
@@ -25,8 +26,27 @@ const diagnosis: RepairContract = {
 };
 
 /** A fake GitHub: one failed run, and the repo files the agent may read. */
-function fakeGitHub() {
+function fakeGitHub(opts: { cartMode?: string; refStatus?: number } = {}) {
   const request = vi.fn(async (route: string, params: Record<string, unknown>) => {
+    if (route === "GET /repos/{owner}/{repo}/git/trees/{tree_sha}") {
+      return {
+        data: {
+          truncated: false,
+          tree: [
+            { path: "src", type: "tree", mode: "040000" },
+            { path: "src/cart.ts", type: "blob", mode: opts.cartMode ?? "100644" },
+            { path: "test/cart.test.ts", type: "blob", mode: "100644" },
+          ],
+        },
+      };
+    }
+    if (route === "GET /repos/{owner}/{repo}/git/commits/{commit_sha}") return { data: { tree: { sha: "basetree" } } };
+    if (route === "POST /repos/{owner}/{repo}/git/trees") return { data: { sha: "newtree" } };
+    if (route === "POST /repos/{owner}/{repo}/git/commits") return { data: { sha: "c0ffee1" } };
+    if (route === "POST /repos/{owner}/{repo}/git/refs") {
+      if (opts.refStatus) throw Object.assign(new Error("Reference already exists"), { status: opts.refStatus });
+      return { data: {} };
+    }
     if (route === "GET /repos/{owner}/{repo}/actions/runs/{run_id}") {
       return { data: { run_attempt: 1, head_sha: "d365ba5", head_branch: "case-01", name: "CI" } };
     }
@@ -103,8 +123,13 @@ afterEach(async () => {
   await pglite.close();
 });
 
-async function investigate(steps: Step[], cap = 1, timeouts?: { totalMs: number; stepMs: number }) {
-  const { octokit, request } = fakeGitHub();
+async function investigate(
+  steps: Step[],
+  cap = 1,
+  timeouts?: { totalMs: number; stepMs: number },
+  opts: { phase?: typeof phase | typeof repairPhase; github?: Parameters<typeof fakeGitHub>[0] } = {},
+) {
+  const { octokit, request } = fakeGitHub(opts.github);
   const model = fakeModel(steps);
   const progress: string[] = [];
   const doctor = createDoctor(
@@ -112,10 +137,14 @@ async function investigate(steps: Step[], cap = 1, timeouts?: { totalMs: number;
     { languageModel: model, onProgress: (line) => progress.push(line), timeouts },
   );
   const inv = await repo.createInvestigation({ repo: "o/r", runId: 99, attempt: 1, headSha: "d365ba5", source: "manual" });
-  const run = await createInvestigateWorkflow({ repo, octokit, doctor, config: phase }).createRun();
+  const run = await createInvestigateWorkflow({ repo, octokit, doctor, config: opts.phase ?? phase }).createRun();
   const result = await run.start({ inputData: { investigationId: inv.id, owner: "o", repo: "r", runId: 99, attempt: 1 } });
   if (result.status !== "success") throw new Error(`workflow ${result.status}`);
-  return { out: result.result, saved: await repo.getInvestigation(inv.id), request, model, progress };
+  const attempt = await pglite.query<{ repair_sha: string | null; patch_rejected_reason: string | null; error: string | null }>(
+    "SELECT repair_sha, patch_rejected_reason, error FROM attempts WHERE investigation_id = $1 AND n = 1",
+    [inv.id],
+  );
+  return { out: result.result, saved: await repo.getInvestigation(inv.id), attempt: attempt.rows[0], request, model, progress };
 }
 
 describe("investigate workflow (diagnose-only)", () => {
@@ -190,6 +219,68 @@ describe("investigate workflow (diagnose-only)", () => {
     expect(out.reason).toContain("Cost cap of USD 1.00 reached");
     expect(saved?.status).toBe("cost_capped");
     expect(Number(saved?.cost_usd)).toBeCloseTo(1.01, 4);
+  });
+});
+
+describe("investigate workflow (repair)", () => {
+  const PATCH = "--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1 +1 @@\n-export function total() {}\n+export function total() { return 0; }\n";
+  const repair = (patch: string, github?: Parameters<typeof fakeGitHub>[0]) =>
+    investigate([{ contract: { ...diagnosis, patch } }], 1, undefined, { phase: repairPhase, github });
+  const writes = (request: ReturnType<typeof fakeGitHub>["request"]) =>
+    request.mock.calls.map((c) => c[0]).filter((r) => !r.startsWith("GET "));
+
+  it("pushes a valid fix to its repair branch and waits for CI", async () => {
+    const { out, saved, attempt, request } = await repair(PATCH);
+    expect(out).toMatchObject({ status: "awaiting_ci" });
+    expect(saved).toMatchObject({ status: "awaiting_ci", repair_branch: "pipeline-doctor/99-1", fix_attempts: 1 });
+    expect(attempt).toMatchObject({ repair_sha: "c0ffee1", patch_rejected_reason: null });
+    expect(writes(request)).toEqual([
+      "POST /repos/{owner}/{repo}/git/trees",
+      "POST /repos/{owner}/{repo}/git/commits",
+      "POST /repos/{owner}/{repo}/git/refs",
+    ]);
+    expect(request).toHaveBeenCalledWith("POST /repos/{owner}/{repo}/git/trees", {
+      owner: "o",
+      repo: "r",
+      base_tree: "basetree",
+      tree: [{ path: "src/cart.ts", mode: "100644", type: "blob", content: "export function total() { return 0; }\n" }],
+    });
+    expect(request).toHaveBeenCalledWith("POST /repos/{owner}/{repo}/git/commits", {
+      owner: "o",
+      repo: "r",
+      message: "Pipeline Doctor repair: run 99, attempt 1",
+      tree: "newtree",
+      parents: ["d365ba5"],
+    });
+  });
+
+  it("refuses a patch the policy blocks and writes nothing", async () => {
+    const patch = PATCH.replaceAll("src/cart.ts", "test/cart.test.ts");
+    const { out, saved, attempt, request } = await repair(patch);
+    expect(out).toMatchObject({ status: "failed", reason: "existing tests are read-only: test/cart.test.ts" });
+    expect(saved).toMatchObject({ status: "failed", repair_branch: null });
+    expect(attempt?.patch_rejected_reason).toBe("existing tests are read-only: test/cart.test.ts");
+    expect(writes(request)).toEqual([]);
+  });
+
+  it("refuses a patch that does not apply and writes nothing", async () => {
+    const { out, attempt, request } = await repair(PATCH.replace("-export function total() {}", "-export function sum() {}"));
+    expect(out).toMatchObject({ status: "failed", reason: "patch does not apply: src/cart.ts" });
+    expect(attempt?.patch_rejected_reason).toBe("patch does not apply: src/cart.ts");
+    expect(writes(request)).toEqual([]);
+  });
+
+  it("refuses to write over a symlink", async () => {
+    const { out, request } = await repair(PATCH, { cartMode: "120000" });
+    expect(out).toMatchObject({ status: "failed", reason: "not a regular file (mode 120000): src/cart.ts" });
+    expect(writes(request)).toEqual([]);
+  });
+
+  it("fails the attempt when the branch already exists, without overwriting it", async () => {
+    const { out, saved, request } = await repair(PATCH, { refStatus: 422 });
+    expect(out).toMatchObject({ status: "failed", reason: "push failed: repair branch already exists: pipeline-doctor/99-1" });
+    expect(saved).toMatchObject({ status: "failed", repair_branch: null });
+    expect(request.mock.calls.map((c) => c[0])).not.toContain("PATCH /repos/{owner}/{repo}/git/refs/{ref}");
   });
 });
 

@@ -15,6 +15,14 @@ Pipeline doctor investigates failed test runs  classifies the failure, diagnoses
 
 Prices live in `src/agent/cost.ts`. Check them against https://www.anthropic.com/pricing and https://ai.google.dev/pricing when changing models.
 
+## Repairs
+
+With `PD_PHASE=repair`, a `fix` contract's patch goes through the diff policy (`src/policy/diff-policy.ts`) and patch apply (`src/policy/apply.ts`). If both accept it, `src/github/writer.ts` pushes it as one commit to a new branch `pipeline-doctor/<runId>-<attempt>` on top of the failed commit, and the investigation waits for CI (`awaiting_ci`).
+
+- The writer only creates branches whose names match that pattern. It never moves, force-pushes or deletes a branch, so an existing branch makes the attempt fail.
+- Commit messages are neutral (`Pipeline Doctor repair: run <runId>, attempt <n>`) and don't describe the bug.
+- `test/writer.test.ts` fails if any code in `src/` makes a GitHub write call other than the writer's three create calls.
+
 ## Eval
 
 `npm run pd -- eval` runs every benchmark case in `eval/cases.json` through the same workflow as `pd investigate`, scores the saved contracts against `eval/answers.json`, and writes `eval/results/<time>-<model>-<prompt>.json` and `.md` plus an `eval_runs` row.

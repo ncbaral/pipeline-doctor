@@ -1,0 +1,81 @@
+import type { GitHubClient } from "./app.js";
+
+// The only code in Pipeline Doctor that writes to GitHub. It creates one new
+// branch with one commit and never moves, force-pushes or deletes a branch.
+
+/** Repair branches are `pipeline-doctor/<runId>-<attempt>`, attempt 1 or 2. Nothing else. */
+export const REPAIR_BRANCH = /^pipeline-doctor\/[1-9]\d*-[12]$/;
+
+export function repairBranchName(runId: number, attempt: number): string {
+  const branch = `pipeline-doctor/${runId}-${attempt}`;
+  if (!REPAIR_BRANCH.test(branch)) throw new Error(`invalid repair branch: ${branch}`);
+  return branch;
+}
+
+/** A neutral message: it says which run and attempt, never what the bug is. */
+export function repairCommitMessage(runId: number, attempt: number): string {
+  return `Pipeline Doctor repair: run ${runId}, attempt ${attempt}`;
+}
+
+export type FileMode = "100644" | "100755";
+
+export interface RepairFile {
+  path: string;
+  content: string;
+  mode: FileMode;
+}
+
+export class BranchExistsError extends Error {
+  constructor(branch: string) {
+    super(`repair branch already exists: ${branch}`);
+  }
+}
+
+/**
+ * Creates `branch` with a single commit on top of `baseSha` that writes `files`.
+ * Throws unless the branch name is a repair branch, and fails (never overwrites)
+ * when the branch already exists. Returns the new commit's sha.
+ */
+export async function pushRepairBranch(
+  octokit: GitHubClient,
+  o: { owner: string; repo: string; baseSha: string; branch: string; message: string; files: readonly RepairFile[] },
+): Promise<string> {
+  if (!REPAIR_BRANCH.test(o.branch)) throw new Error(`refusing to write to non-repair branch: ${o.branch}`);
+  if (!/^[0-9a-f]{7,40}$/.test(o.baseSha)) throw new Error(`invalid base sha: ${o.baseSha}`);
+  if (o.files.length === 0) throw new Error("no files to commit");
+  for (const f of o.files) {
+    if (f.mode !== "100644" && f.mode !== "100755") throw new Error(`refusing file mode ${String(f.mode)}: ${f.path}`);
+  }
+
+  const { owner, repo } = o;
+  const { data: base } = await octokit.request("GET /repos/{owner}/{repo}/git/commits/{commit_sha}", {
+    owner,
+    repo,
+    commit_sha: o.baseSha,
+  });
+  const { data: tree } = await octokit.request("POST /repos/{owner}/{repo}/git/trees", {
+    owner,
+    repo,
+    base_tree: base.tree.sha,
+    tree: o.files.map((f) => ({ path: f.path, mode: f.mode, type: "blob" as const, content: f.content })),
+  });
+  const { data: commit } = await octokit.request("POST /repos/{owner}/{repo}/git/commits", {
+    owner,
+    repo,
+    message: o.message,
+    tree: tree.sha,
+    parents: [o.baseSha],
+  });
+  try {
+    await octokit.request("POST /repos/{owner}/{repo}/git/refs", {
+      owner,
+      repo,
+      ref: `refs/heads/${o.branch}`,
+      sha: commit.sha,
+    });
+  } catch (error) {
+    if ((error as { status?: number }).status === 422) throw new BranchExistsError(o.branch);
+    throw error;
+  }
+  return commit.sha;
+}
