@@ -88,6 +88,14 @@ describe("PR text", () => {
     expect(body).not.toContain("<img");
   });
 
+  it("leaves inline code as written and escapes the text around it", () => {
+    const body = renderPrBody({
+      ...input,
+      contract: { ...contract, diagnosis: "The loop uses `i <= items.length` instead of `i < items.length`, so 1 < 2 fails." },
+    });
+    expect(body).toContain("The loop uses `i <= items.length` instead of `i < items.length`, so 1 &lt; 2 fails.");
+  });
+
   it("keeps a code block closed when the excerpt holds backticks", () => {
     const body = renderPrBody({ ...input, contract: { ...contract, evidence: [{ kind: "log", excerpt: "```\n## injected" }] } });
     expect(body).toContain("````\n```\n## injected\n````");

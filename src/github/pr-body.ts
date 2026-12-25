@@ -7,12 +7,17 @@ export function prTitle(runId: number, attempt: number): string {
   return `Pipeline Doctor repair: run ${runId}, attempt ${attempt}`;
 }
 
-/** Plain text from the model: no @mentions, no HTML. */
+/**
+ * Plain text from the model: no @mentions, no HTML. Inline code spans are left
+ * as written, because GitHub shows them literally and an escape would show too.
+ */
 function plain(s: string): string {
   return s
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replace(/@(?=[\w-])/g, "@\u200b");
+    .split(/(`+[^`]*`+)/)
+    .map((part, i) =>
+      i % 2 === 1 ? part : part.replaceAll("<", "&lt;").replaceAll(">", "&gt;").replace(/@(?=[\w-])/g, "@\u200b"),
+    )
+    .join("");
 }
 
 /** A fenced block whose fence is longer than any backtick run inside it. */
