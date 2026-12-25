@@ -47,7 +47,7 @@ describe("buildPrompt", () => {
     expect(prompt).not.toContain("Diagnosis only");
   });
 
-  it("forbids a patch in diagnosis-only mode", () => {
-    expect(buildPrompt(run, "log", { allowPatch: false }).endsWith("Diagnosis only: do not include a patch.")).toBe(true);
+  it("forbids edits in diagnosis-only mode", () => {
+    expect(buildPrompt(run, "log", { allowPatch: false }).endsWith("Diagnosis only: do not include edits.")).toBe(true);
   });
 });

@@ -26,7 +26,7 @@ const diagnosis: RepairContract = {
 };
 
 /** A fake GitHub: one failed run, and the repo files the agent may read. */
-function fakeGitHub(opts: { cartMode?: string; refStatus?: number } = {}) {
+function fakeGitHub(opts: { cartMode?: string; refStatus?: number; files?: Record<string, string> } = {}) {
   const request = vi.fn(async (route: string, params: Record<string, unknown>) => {
     if (route === "GET /repos/{owner}/{repo}/git/trees/{tree_sha}") {
       return {
@@ -36,6 +36,7 @@ function fakeGitHub(opts: { cartMode?: string; refStatus?: number } = {}) {
             { path: "src", type: "tree", mode: "040000" },
             { path: "src/cart.ts", type: "blob", mode: opts.cartMode ?? "100644" },
             { path: "test/cart.test.ts", type: "blob", mode: "100644" },
+            { path: ".env", type: "blob", mode: "100644" },
           ],
         },
       };
@@ -59,6 +60,8 @@ function fakeGitHub(opts: { cartMode?: string; refStatus?: number } = {}) {
       return { data: "##[group]Run npm test\nTypeError: Cannot read properties of undefined\n##[error]Process completed with exit code 1.\n" };
     }
     if (route.includes("/contents/")) {
+      const extra = opts.files?.[params.path as string];
+      if (extra !== undefined) return { data: extra };
       return { data: params.path === "src/cart.ts" ? "export function total() {}\n" : "" };
     }
     throw new Error(`unexpected route ${route}`);
@@ -167,13 +170,14 @@ describe("investigate workflow (diagnose-only)", () => {
     expect(request).toHaveBeenCalledWith(expect.stringContaining("/contents/"), expect.objectContaining({ path: "src/cart.ts", ref: "d365ba5" }));
 
     const prompt = JSON.stringify(model.doGenerateCalls[0]?.prompt);
-    expect(prompt).toContain("Diagnosis only: do not include a patch.");
+    expect(prompt).toContain("Diagnosis only: do not include edits.");
     expect(prompt).toContain("<untrusted_log>");
   });
 
-  it("rejects a patch in the diagnose-only phase", async () => {
-    const { out, saved } = await investigate([{ contract: { ...diagnosis, patch: "--- a/src/cart.ts\n+++ b/src/cart.ts\n" } }]);
-    expect(out).toMatchObject({ status: "failed", reason: "patch in diagnose-only phase" });
+  it("rejects edits in the diagnose-only phase", async () => {
+    const edits = [{ file: "src/cart.ts", find: "total()", replace: "sum()" }];
+    const { out, saved } = await investigate([{ contract: { ...diagnosis, edits } }]);
+    expect(out).toMatchObject({ status: "failed", reason: "edits in diagnose-only phase" });
     expect(saved?.status).toBe("failed");
   });
 
@@ -223,14 +227,23 @@ describe("investigate workflow (diagnose-only)", () => {
 });
 
 describe("investigate workflow (repair)", () => {
-  const PATCH = "--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1 +1 @@\n-export function total() {}\n+export function total() { return 0; }\n";
-  const repair = (patch: string, github?: Parameters<typeof fakeGitHub>[0]) =>
-    investigate([{ contract: { ...diagnosis, patch } }], 1, undefined, { phase: repairPhase, github });
+  type Edits = { file: string; find: string; replace: string }[];
+  const FIX: Edits = [{ file: "src/cart.ts", find: "export function total() {}", replace: "export function total() { return 0; }" }];
+  const repair = (edits: Edits, github?: Parameters<typeof fakeGitHub>[0]) =>
+    investigate([{ contract: { ...diagnosis, edits } }], 1, undefined, { phase: repairPhase, github });
   const writes = (request: ReturnType<typeof fakeGitHub>["request"]) =>
     request.mock.calls.map((c) => c[0]).filter((r) => !r.startsWith("GET "));
 
+  it("tells the agent to give edits without line-number prefixes", async () => {
+    const { model } = await repair(FIX);
+    const prompt = JSON.stringify(model.doGenerateCalls[0]?.prompt);
+    expect(prompt).toContain("Give a fix as edits");
+    expect(prompt).toContain("without the \\\"27: \\\" line-number");
+    expect(prompt).not.toContain("Diagnosis only: do not include edits.");
+  });
+
   it("pushes a valid fix to its repair branch and waits for CI", async () => {
-    const { out, saved, attempt, request } = await repair(PATCH);
+    const { out, saved, attempt, request } = await repair(FIX);
     expect(out).toMatchObject({ status: "awaiting_ci" });
     expect(saved).toMatchObject({ status: "awaiting_ci", repair_branch: "pipeline-doctor/99-1", fix_attempts: 1 });
     expect(attempt).toMatchObject({ repair_sha: "c0ffee1", patch_rejected_reason: null });
@@ -254,30 +267,55 @@ describe("investigate workflow (repair)", () => {
     });
   });
 
-  it("refuses a patch the policy blocks and writes nothing", async () => {
-    const patch = PATCH.replaceAll("src/cart.ts", "test/cart.test.ts");
-    const { out, saved, attempt, request } = await repair(patch);
-    expect(out).toMatchObject({ status: "failed", reason: "existing tests are read-only: test/cart.test.ts" });
+  it("pushes a fix whose line breaks were written out as \\n", async () => {
+    const edits: Edits = [{ file: "src/cart.ts", find: "export function total() {}\\n", replace: "export function total() {\\n  return 0;\\n}\\n" }];
+    const { out, request } = await repair(edits);
+    expect(out).toMatchObject({ status: "awaiting_ci" });
+    expect(request).toHaveBeenCalledWith(
+      "POST /repos/{owner}/{repo}/git/trees",
+      expect.objectContaining({ tree: [expect.objectContaining({ content: "export function total() {\n  return 0;\n}\n" })] }),
+    );
+  });
+
+  it("refuses an edit the policy blocks and writes nothing", async () => {
+    const edits: Edits = [{ file: "test/cart.test.ts", find: "", replace: "x" }];
+    const { out, saved, attempt, request } = await repair(edits, { files: { "test/cart.test.ts": "it('x');\n" } });
+    expect(out).toMatchObject({ status: "failed", reason: "empty find for existing file: test/cart.test.ts" });
     expect(saved).toMatchObject({ status: "failed", repair_branch: null });
-    expect(attempt?.patch_rejected_reason).toBe("existing tests are read-only: test/cart.test.ts");
+    expect(attempt?.patch_rejected_reason).toBe("empty find for existing file: test/cart.test.ts");
     expect(writes(request)).toEqual([]);
   });
 
-  it("refuses a patch that does not apply and writes nothing", async () => {
-    const { out, attempt, request } = await repair(PATCH.replace("-export function total() {}", "-export function sum() {}"));
-    expect(out).toMatchObject({ status: "failed", reason: "patch does not apply: src/cart.ts" });
-    expect(attempt?.patch_rejected_reason).toBe("patch does not apply: src/cart.ts");
+  it("refuses an edit to an existing test and writes nothing", async () => {
+    const edits: Edits = [{ file: "test/cart.test.ts", find: "it('x');", replace: "it.skip('x');" }];
+    const { out, request } = await repair(edits, { files: { "test/cart.test.ts": "it('x');\n" } });
+    expect(out).toMatchObject({ status: "failed", reason: "existing tests are read-only: test/cart.test.ts" });
+    expect(writes(request)).toEqual([]);
+  });
+
+  it("refuses an edit whose find text is not in the file and writes nothing", async () => {
+    const { out, attempt, request } = await repair([{ ...FIX[0]!, find: "export function sum() {}" }]);
+    expect(out).toMatchObject({ status: "failed", reason: "find text not found in src/cart.ts" });
+    expect(attempt?.patch_rejected_reason).toBe("find text not found in src/cart.ts");
+    expect(writes(request)).toEqual([]);
+  });
+
+  it("refuses a secret file before reading it", async () => {
+    const { out, request } = await repair([{ file: ".env", find: "A=1", replace: "A=2" }]);
+    expect(out).toMatchObject({ status: "failed" });
+    expect(out.reason).toContain(".env");
+    expect(request).not.toHaveBeenCalledWith(expect.stringContaining("/contents/"), expect.objectContaining({ path: ".env" }));
     expect(writes(request)).toEqual([]);
   });
 
   it("refuses to write over a symlink", async () => {
-    const { out, request } = await repair(PATCH, { cartMode: "120000" });
+    const { out, request } = await repair(FIX, { cartMode: "120000" });
     expect(out).toMatchObject({ status: "failed", reason: "not a regular file (mode 120000): src/cart.ts" });
     expect(writes(request)).toEqual([]);
   });
 
   it("fails the attempt when the branch already exists, without overwriting it", async () => {
-    const { out, saved, request } = await repair(PATCH, { refStatus: 422 });
+    const { out, saved, request } = await repair(FIX, { refStatus: 422 });
     expect(out).toMatchObject({ status: "failed", reason: "push failed: repair branch already exists: pipeline-doctor/99-1" });
     expect(saved).toMatchObject({ status: "failed", repair_branch: null });
     expect(request.mock.calls.map((c) => c[0])).not.toContain("PATCH /repos/{owner}/{repo}/git/refs/{ref}");

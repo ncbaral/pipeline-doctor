@@ -17,7 +17,7 @@ Prices live in `src/agent/cost.ts`. Check them against https://www.anthropic.com
 
 ## Repairs
 
-With `PD_PHASE=repair`, a `fix` contract's patch goes through the diff policy (`src/policy/diff-policy.ts`) and patch apply (`src/policy/apply.ts`). If both accept it, `src/github/writer.ts` pushes it as one commit to a new branch `pipeline-doctor/<runId>-<attempt>` on top of the failed commit, and the investigation waits for CI (`awaiting_ci`).
+With `PD_PHASE=repair`, a `fix` contract gives its change as find-and-replace `edits` (`file`, `find`, `replace`; an empty `find` creates a new test file). `src/policy/edits.ts` checks that each `find` appears exactly once and turns the edits into a unified diff, which goes through the diff policy (`src/policy/diff-policy.ts`) and patch apply (`src/policy/apply.ts`). If both accept it, `src/github/writer.ts` pushes it as one commit to a new branch `pipeline-doctor/<runId>-<attempt>` on top of the failed commit, and the investigation waits for CI (`awaiting_ci`).
 
 - The writer only creates branches whose names match that pattern. It never moves, force-pushes or deletes a branch, so an existing branch makes the attempt fail.
 - Commit messages are neutral (`Pipeline Doctor repair: run <runId>, attempt <n>`) and don't describe the bug.

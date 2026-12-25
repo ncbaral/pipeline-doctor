@@ -95,7 +95,7 @@ export function createInvestigateWorkflow(deps: InvestigateDeps) {
           sha: i.sha,
           runId: i.runId,
           attempt: n,
-          patch: out.contract.patch ?? "",
+          edits: out.contract.edits ?? [],
         });
       } catch (error) {
         const reason = `push failed: ${error instanceof Error ? error.message : String(error)}`;
