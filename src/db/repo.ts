@@ -50,6 +50,19 @@ export interface AttemptResult {
   promptVersion: string;
 }
 
+export interface AwaitingCi {
+  id: string;
+  repo: string;
+  run_id: string;
+  run_attempt: number;
+  repair_branch: string | null;
+  fix_attempts: number;
+  updated_at: Date;
+  repair_sha: string | null;
+  ci_conclusion: string | null;
+  contract: RepairContract | null;
+}
+
 export class AttemptLimitError extends Error {
   constructor(investigationId: string) {
     super(`Investigation ${investigationId} has used all ${MAX_FIX_ATTEMPTS} fix attempts`);
@@ -214,6 +227,28 @@ export function createRepo(sql: Sql) {
         [id, push.branch],
       );
       return { investigationId: id, status: "awaiting_ci" };
+    },
+
+    /** Investigations waiting on CI, with the attempt whose commit CI is testing. */
+    async listAwaitingCi(): Promise<AwaitingCi[]> {
+      const { rows } = await sql.query<AwaitingCi>(
+        `SELECT i.id, i.repo, i.run_id, i.run_attempt, i.repair_branch, i.fix_attempts, i.updated_at,
+                a.repair_sha, a.ci_conclusion, a.contract
+         FROM investigations i
+         JOIN attempts a ON a.investigation_id = i.id AND a.n = i.fix_attempts
+         WHERE i.status = 'awaiting_ci'
+         ORDER BY i.updated_at`,
+      );
+      return rows;
+    },
+
+    /** Records the CI result for attempt n's repair commit. A validation result, never a new investigation. */
+    async recordCi(id: string, n: number, ci: { runId: number | null; conclusion: string; error?: string }): Promise<void> {
+      await sql.query(
+        `UPDATE attempts SET ci_run_id = $3, ci_conclusion = $4, error = COALESCE($5, error)
+         WHERE investigation_id = $1 AND n = $2`,
+        [id, n, ci.runId, ci.conclusion, ci.error ?? null],
+      );
     },
 
     async finish<S extends FinalStatus>(id: string, status: S): Promise<{ investigationId: string; status: S }> {

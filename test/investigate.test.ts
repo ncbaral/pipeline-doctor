@@ -6,6 +6,7 @@ import { createDoctor, effortOptions, structuredOutputFor } from "../src/agent/d
 import { migrate } from "../src/db/migrate.js";
 import { createRepo, type Repo } from "../src/db/repo.js";
 import type { GitHubClient } from "../src/github/app.js";
+import { pollAwaitingCi } from "../src/jobs/poll-ci.js";
 import { createInvestigateWorkflow } from "../src/workflow/investigate.js";
 
 const OPUS = "anthropic/claude-opus-5-5";
@@ -26,8 +27,11 @@ const diagnosis: RepairContract = {
 };
 
 /** A fake GitHub: one failed run, and the repo files the agent may read. */
-function fakeGitHub(opts: { cartMode?: string; refStatus?: number; files?: Record<string, string> } = {}) {
+type CiRun = { id: number; status: string; conclusion?: string | null };
+
+function fakeGitHub(opts: { cartMode?: string; refStatus?: number; files?: Record<string, string>; ciRuns?: CiRun[][] } = {}) {
   const request = vi.fn(async (route: string, params: Record<string, unknown>) => {
+    if (route === "GET /repos/{owner}/{repo}/actions/runs") return { data: { workflow_runs: opts.ciRuns?.shift() ?? [] } };
     if (route === "GET /repos/{owner}/{repo}/git/trees/{tree_sha}") {
       return {
         data: {
@@ -52,11 +56,15 @@ function fakeGitHub(opts: { cartMode?: string; refStatus?: number; files?: Recor
       return { data: { run_attempt: 1, head_sha: "d365ba5", head_branch: "case-01", name: "CI" } };
     }
     if (route.endsWith("/attempts/{attempt_number}/jobs")) {
+      const id = params.run_id === 99 ? 7 : 8;
       return {
-        data: { jobs: [{ id: 7, name: "test", conclusion: "failure", steps: [{ name: "Run npm test", conclusion: "failure" }] }] },
+        data: { jobs: [{ id, name: "test", conclusion: "failure", steps: [{ name: "Run npm test", conclusion: "failure" }] }] },
       };
     }
     if (route.endsWith("/jobs/{job_id}/logs")) {
+      if (params.job_id === 8) {
+        return { data: "##[group]Run npm test\nAssertionError: expected 0 to be 3 // repair-ci-log\n##[error]Process completed with exit code 1.\n" };
+      }
       return { data: "##[group]Run npm test\nTypeError: Cannot read properties of undefined\n##[error]Process completed with exit code 1.\n" };
     }
     if (route.includes("/contents/")) {
@@ -319,6 +327,156 @@ describe("investigate workflow (repair)", () => {
     expect(out).toMatchObject({ status: "failed", reason: "push failed: repair branch already exists: pipeline-doctor/99-1" });
     expect(saved).toMatchObject({ status: "failed", repair_branch: null });
     expect(request.mock.calls.map((c) => c[0])).not.toContain("PATCH /repos/{owner}/{repo}/git/refs/{ref}");
+  });
+});
+
+describe("CI poller", () => {
+  type Edits = { file: string; find: string; replace: string }[];
+  const FIRST: Edits = [
+    { file: "src/cart.ts", find: "export function total() {}", replace: "export function total() { return 0; }" },
+  ];
+  const SECOND: Edits = [
+    { file: "src/cart.ts", find: "export function total() {}", replace: "export function total() { return 3; }" },
+  ];
+
+  /** Runs attempt 1 to awaiting_ci, then returns a poll function on the same fakes. */
+  async function pushed(
+    ciRuns: CiRun[][],
+    steps: Step[] = [{ contract: { ...diagnosis, edits: FIRST } }, { contract: { ...diagnosis, edits: SECOND } }],
+  ) {
+    const github = fakeGitHub({ ciRuns });
+    const model = fakeModel(steps);
+    const doctor = createDoctor(config, { languageModel: model });
+    const deps = { repo, octokit: github.octokit, doctor, config: repairPhase };
+    const inv = await repo.createInvestigation({
+      repo: "o/r",
+      runId: 99,
+      attempt: 1,
+      headSha: "d365ba5",
+      source: "manual",
+    });
+    const first = await (
+      await createInvestigateWorkflow(deps).createRun()
+    ).start({
+      inputData: { investigationId: inv.id, owner: "o", repo: "r", runId: 99, attempt: 1 },
+    });
+    expect(first.status === "success" && first.result.status).toBe("awaiting_ci");
+    const attempts = async () =>
+      (
+        await pglite.query<{
+          n: number;
+          repair_sha: string | null;
+          ci_run_id: string | null;
+          ci_conclusion: string | null;
+        }>(
+          "SELECT n, repair_sha, ci_run_id::text AS ci_run_id, ci_conclusion FROM attempts WHERE investigation_id = $1 ORDER BY n",
+          [inv.id],
+        )
+      ).rows;
+    return {
+      id: inv.id,
+      request: github.request,
+      model,
+      attempts,
+      poll: (now?: Date) => pollAwaitingCi({ ...deps, now: now ? () => now : undefined }),
+    };
+  }
+  const refsCreated = (request: ReturnType<typeof fakeGitHub>["request"]) =>
+    request.mock.calls.filter((c) => c[0] === "POST /repos/{owner}/{repo}/git/refs").map((c) => c[1].ref);
+
+  it("records a passed CI run and leaves the PR to Step 5.5", async () => {
+    const t = await pushed([[{ id: 500, status: "completed", conclusion: "success" }]]);
+    expect(await t.poll()).toEqual([
+      {
+        id: t.id,
+        branch: "pipeline-doctor/99-1",
+        result: "passed",
+        detail: "CI run 500 passed; the PR comes in Step 5.5",
+      },
+    ]);
+    expect(await t.attempts()).toEqual([{ n: 1, repair_sha: "c0ffee1", ci_run_id: "500", ci_conclusion: "success" }]);
+    expect((await repo.getInvestigation(t.id))?.status).toBe("awaiting_ci");
+    expect(t.request).toHaveBeenCalledWith("GET /repos/{owner}/{repo}/actions/runs", {
+      owner: "o",
+      repo: "r",
+      branch: "pipeline-doctor/99-1",
+      head_sha: "c0ffee1",
+      event: "push",
+      per_page: 10,
+    });
+
+    // A second pass doesn't ask GitHub again.
+    const calls = t.request.mock.calls.length;
+    expect((await t.poll())[0]?.result).toBe("passed");
+    expect(t.request.mock.calls.length).toBe(calls);
+  });
+
+  it("waits while CI is running", async () => {
+    const t = await pushed([[{ id: 500, status: "in_progress" }]]);
+    expect((await t.poll())[0]).toMatchObject({ result: "running", detail: "CI run 500 is in_progress" });
+    expect((await repo.getInvestigation(t.id))?.status).toBe("awaiting_ci");
+  });
+
+  it("waits for a CI run to appear, then gives up after 30 minutes", async () => {
+    const t = await pushed([[], []]);
+    expect((await t.poll())[0]).toMatchObject({ result: "waiting" });
+    const later = new Date(Date.now() + 31 * 60_000);
+    expect((await t.poll(later))[0]).toMatchObject({ result: "not_validated", detail: "no CI run within 30 minutes" });
+    expect((await repo.getInvestigation(t.id))?.status).toBe("fix_not_validated");
+  });
+
+  it("retries a red first attempt on a new branch, then ends red as fix_not_validated", async () => {
+    const t = await pushed([
+      [{ id: 500, status: "completed", conclusion: "failure" }],
+      [{ id: 501, status: "completed", conclusion: "failure" }],
+    ]);
+
+    const retried = (await t.poll())[0];
+    expect(retried).toMatchObject({ result: "retried", branch: "pipeline-doctor/99-2" });
+    expect(retried?.detail).toBe("CI run 500 ended failure; attempt 2 is awaiting_ci");
+    expect(await repo.getInvestigation(t.id)).toMatchObject({
+      status: "awaiting_ci",
+      fix_attempts: 2,
+      repair_branch: "pipeline-doctor/99-2",
+    });
+
+    // The retry prompt shows the previous edits and the repair branch's CI log.
+    const prompt = JSON.stringify(t.model.doGenerateCalls.at(-1)?.prompt);
+    expect(prompt).toContain("CI still failed on it");
+    expect(prompt).toContain("return 0;");
+    expect(prompt).toContain("repair-ci-log");
+
+    const ended = (await t.poll())[0];
+    expect(ended).toMatchObject({ result: "not_validated", detail: "CI run 501 ended failure on attempt 2 of 2" });
+    expect((await repo.getInvestigation(t.id))?.status).toBe("fix_not_validated");
+    expect(await t.attempts()).toEqual([
+      { n: 1, repair_sha: "c0ffee1", ci_run_id: "500", ci_conclusion: "failure" },
+      { n: 2, repair_sha: "c0ffee1", ci_run_id: "501", ci_conclusion: "failure" },
+    ]);
+
+    // Each attempt got its own new branch; nothing was moved or force-pushed.
+    expect(refsCreated(t.request)).toEqual(["refs/heads/pipeline-doctor/99-1", "refs/heads/pipeline-doctor/99-2"]);
+    expect(t.request.mock.calls.map((c) => c[0])).not.toContain("PATCH /repos/{owner}/{repo}/git/refs/{ref}");
+    expect(await t.poll()).toEqual([]);
+  });
+
+  it("ends a red retry that the agent turns into dont_fix", async () => {
+    const dontFix = {
+      ...diagnosis,
+      decision: "dont_fix",
+      confidence: "low",
+      suggested_action: "Ask a human to look at the failing assertion.",
+      explanation: undefined,
+    };
+    const t = await pushed(
+      [[{ id: 500, status: "completed", conclusion: "failure" }]],
+      [{ contract: { ...diagnosis, edits: FIRST } }, { contract: dontFix }],
+    );
+    expect((await t.poll())[0]).toMatchObject({
+      result: "retried",
+      detail: "CI run 500 ended failure; attempt 2 is dont_fix",
+    });
+    expect(refsCreated(t.request)).toEqual(["refs/heads/pipeline-doctor/99-1"]);
   });
 });
 
